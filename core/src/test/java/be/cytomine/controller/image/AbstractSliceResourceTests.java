@@ -1,0 +1,353 @@
+package be.cytomine.controller.image;
+
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.UUID;
+
+import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.client.RequestPatternBuilder;
+import com.github.tomakehurst.wiremock.client.WireMock;
+import com.github.tomakehurst.wiremock.verification.LoggedRequest;
+import jakarta.transaction.Transactional;
+import org.assertj.core.api.AssertionsForClassTypes;
+import org.cytomine.common.PostGisTestConfiguration;
+import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.security.test.context.support.WithMockUser;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+
+import be.cytomine.BasicInstanceBuilder;
+import be.cytomine.CytomineCoreApplication;
+import be.cytomine.config.MongoTestConfiguration;
+import be.cytomine.config.WiremockRepository;
+import be.cytomine.domain.image.AbstractSlice;
+import be.cytomine.service.UrlApi;
+import be.cytomine.utils.JsonObject;
+
+import static be.cytomine.authorization.AbstractAuthorizationTest.SUPERADMIN;
+import static be.cytomine.service.middleware.ImageServerService.IMS_API_BASE_PATH;
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.configureFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.stubFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
+import static org.assertj.core.api.AssertionsForInterfaceTypes.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@SpringBootTest(classes = CytomineCoreApplication.class)
+@AutoConfigureMockMvc
+@WithMockUser(username = SUPERADMIN)
+@Import({MongoTestConfiguration.class, PostGisTestConfiguration.class, WiremockRepository.class})
+@Transactional
+public class AbstractSliceResourceTests {
+
+    @Autowired
+    UrlApi urlApi;
+    @Autowired
+    private BasicInstanceBuilder builder;
+    @Autowired
+    private MockMvc restAbstractSliceControllerMockMvc;
+    @Autowired
+    private WiremockRepository wiremockRepository;
+
+    private static final WireMockServer wireMockServer = WiremockRepository.SERVER;
+
+    @Test
+    @Transactional
+    public void listAbstractSliceByAbstractImage() throws Exception {
+        AbstractSlice abstractSlice = builder.givenAnAbstractSlice();
+
+        restAbstractSliceControllerMockMvc.perform(get(
+                "/api/abstractimage/{id}/abstractslice.json",
+                abstractSlice.getImageId()
+            ))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.collection[?(@.id==" + abstractSlice.getId() + ")]").exists());
+    }
+
+    @Test
+    @Transactional
+    public void listAbstractSliceByUploadedFile() throws Exception {
+        AbstractSlice abstractSlice = builder.givenAnAbstractSlice();
+
+        restAbstractSliceControllerMockMvc.perform(get(
+                "/api/uploadedfile/{id}/abstractslice.json",
+                abstractSlice.getUploadedFile().getId()
+            ))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.collection[?(@.id==" + abstractSlice.getId() + ")]").exists());
+    }
+
+    @Test
+    @Transactional
+    public void getAnAbstractSlice() throws Exception {
+        AbstractSlice image = givenTestAbstractSlice();
+
+        restAbstractSliceControllerMockMvc.perform(get("/api/abstractslice/{id}.json", image.getId()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.id").value(image.getId().intValue()))
+            .andExpect(jsonPath("$.class").value("be.cytomine.domain.image.AbstractSlice"))
+            .andExpect(jsonPath("$.created").exists())
+            .andExpect(jsonPath("$.channel").hasJsonPath())
+            .andExpect(jsonPath("$.zStack").hasJsonPath())
+            .andExpect(jsonPath("$.time").hasJsonPath())
+            .andExpect(jsonPath("$.rank").hasJsonPath())
+            .andExpect(jsonPath("$.image").hasJsonPath())
+            .andExpect(jsonPath("$.path").hasJsonPath())
+            .andExpect(jsonPath("$.uploadedFile").hasJsonPath());
+    }
+
+    @Test
+    @Transactional
+    public void getAnAbstractSliceNotExist() throws Exception {
+        restAbstractSliceControllerMockMvc.perform(get("/api/abstractslice/{id}.json", 0))
+            .andExpect(status().isNotFound())
+            .andExpect(jsonPath("$.errors.message").exists());
+    }
+
+    @Test
+    @Transactional
+    public void getAnAbstractSliceWithCoordinates() throws Exception {
+        AbstractSlice image = givenTestAbstractSlice();
+
+        restAbstractSliceControllerMockMvc.perform(get(
+                "/api/abstractimage/{id}/{channel}/{zStack}/{time}/abstractslice.json",
+                image.getImage().getId(), image.getChannel(), image.getZStack(), image.getTime()
+            ))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.id").value(image.getId().intValue()));
+    }
+
+    @Test
+    @Transactional
+    public void addValidAbstractSlice() throws Exception {
+        AbstractSlice abstractSlice = builder.givenANotPersistedAbstractSlice();
+        restAbstractSliceControllerMockMvc.perform(post("/api/abstractslice.json")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(abstractSlice.toJSON(urlApi)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.printMessage").value(true))
+            .andExpect(jsonPath("$.callback").exists())
+            .andExpect(jsonPath("$.callback.abstractsliceID").exists())
+            .andExpect(jsonPath("$.message").exists())
+            .andExpect(jsonPath("$.command").exists())
+            .andExpect(jsonPath("$.abstractslice.id").exists());
+
+    }
+
+    @Test
+    @Transactional
+    public void editValidAbstractSlice() throws Exception {
+        AbstractSlice abstractSlice = builder.givenAnAbstractSlice();
+        JsonObject jsonObject = abstractSlice.toJsonObject(urlApi);
+        jsonObject.put("time", 3);
+        restAbstractSliceControllerMockMvc.perform(put("/api/abstractslice/{id}.json", abstractSlice.getId())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(jsonObject.toJsonString()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.printMessage").value(true))
+            .andExpect(jsonPath("$.callback").exists())
+            .andExpect(jsonPath("$.callback.abstractsliceID").exists())
+            .andExpect(jsonPath("$.callback.method").value("be.cytomine.EditAbstractSliceCommand"))
+            .andExpect(jsonPath("$.message").exists())
+            .andExpect(jsonPath("$.command").exists())
+            .andExpect(jsonPath("$.abstractslice.id").exists())
+            .andExpect(jsonPath("$.abstractslice.time").value(3));
+    }
+
+    @Test
+    @Transactional
+    public void deleteAbstractSlice() throws Exception {
+        AbstractSlice abstractSlice = builder.givenAnAbstractSlice();
+        restAbstractSliceControllerMockMvc.perform(delete("/api/abstractslice/{id}.json", abstractSlice.getId()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.printMessage").value(true))
+            .andExpect(jsonPath("$.callback").exists())
+            .andExpect(jsonPath("$.callback.abstractsliceID").exists())
+            .andExpect(jsonPath("$.callback.method").value("be.cytomine.DeleteAbstractSliceCommand"))
+            .andExpect(jsonPath("$.message").exists())
+            .andExpect(jsonPath("$.command").exists())
+            .andExpect(jsonPath("$.abstractslice.id").exists());
+    }
+
+    @Test
+    @Transactional
+    public void getAbstractSliceUploader() throws Exception {
+        AbstractSlice image = builder.givenAnAbstractSlice();
+        wiremockRepository.stubUser(builder.givenSuperAdmin());
+
+        restAbstractSliceControllerMockMvc.perform(get("/api/abstractslice/{id}/user.json", image.getId()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.id").value(builder.givenSuperAdmin().id()));
+    }
+
+    @Test
+    @Transactional
+    public void getAbstractSliceUploaderWhenAbstractSliceDoesNotExists() throws Exception {
+        restAbstractSliceControllerMockMvc.perform(get("/api/abstractslice/{id}/user.json", 0))
+            .andExpect(status().isNotFound());
+    }
+
+    @Test
+    @Transactional
+    public void getAbstractSliceThumb() throws Exception {
+        AbstractSlice image = givenTestAbstractSlice();
+
+        byte[] mockResponse = UUID.randomUUID()
+            .toString()
+            .getBytes();
+
+        configureFor("localhost", wireMockServer.port());
+        stubFor(get(urlEqualTo(IMS_API_BASE_PATH + "/image/" + URLEncoder.encode(
+                image.getPath(),
+                StandardCharsets.UTF_8
+            ).replace("%2F", "/") + "/thumb?z_slices=0&timepoints=0&length=512"))
+                .willReturn(aResponse().withBody(mockResponse))
+        );
+
+        MvcResult mvcResult = restAbstractSliceControllerMockMvc.perform(get(
+                "/api/abstractslice/{id}/thumb.png?maxSize=512",
+                image.getId()
+            ))
+            .andExpect(status().isOk())
+            .andReturn();
+        List<LoggedRequest> all = wireMockServer.findAll(RequestPatternBuilder.allRequests());
+        assertThat(mvcResult.getResponse().getContentAsByteArray()).isEqualTo(mockResponse);
+    }
+
+    @Test
+    @Transactional
+    public void getAbstractSliceThumbIfImageNotExist() throws Exception {
+        restAbstractSliceControllerMockMvc.perform(get("/api/abstractslice/{id}/thumb.png", 0))
+            .andExpect(status().isNotFound())
+            .andExpect(jsonPath("$.errors").exists());
+    }
+
+    @Test
+    @Transactional
+    public void getAbstractSliceTile() throws Exception {
+        AbstractSlice image = givenTestAbstractSlice();
+        byte[] mockResponse = UUID.randomUUID()
+            .toString()
+            .getBytes();
+        configureFor("localhost", wireMockServer.port());
+        stubFor(get(urlEqualTo(IMS_API_BASE_PATH + "/image/" + URLEncoder.encode(
+                image.getPath(),
+                StandardCharsets.UTF_8
+            ).replace("%2F", "/")
+                + "/normalized-tile/zoom/2/tx/4/ty/6?channels=0&z_slices=0&timepoints=0&filters=binary"))
+                .willReturn(aResponse().withBody(mockResponse))
+        );
+
+        MvcResult mvcResult = restAbstractSliceControllerMockMvc.perform(get(
+                "/api/abstractslice/{id}/normalized-tile/zoom/{z}/tx/{tx}/ty/{ty}.jpg?filters=binary&channels=0",
+                image.getId(),
+                2,
+                4,
+                6
+            ))
+            .andExpect(status().isOk())
+            .andReturn();
+        List<LoggedRequest> all = wireMockServer.findAll(RequestPatternBuilder.allRequests());
+        assertThat(mvcResult.getResponse().getContentAsByteArray()).isEqualTo(mockResponse);
+    }
+
+    @Test
+    @Transactional
+    public void getAbstractSliceTileIfImageNotExist() throws Exception {
+        restAbstractSliceControllerMockMvc.perform(get(
+                "/api/abstractslice/{id}/normalized-tile/zoom/{z}/tx/{tx}/ty/{ty}.jpg?filters=binary",
+                0,
+                2,
+                4,
+                6
+            ))
+            .andExpect(status().isNotFound())
+            .andExpect(jsonPath("$.errors").exists());
+    }
+
+    @Disabled("Randomly fail with ProxyExchange, need to find a solution")
+    @Test
+    @Transactional
+    public void getAbstractSliceCrop() throws Exception {
+        AbstractSlice image = givenTestAbstractSlice();
+
+        configureFor("localhost", wireMockServer.port());
+
+        byte[] mockResponse = UUID.randomUUID()
+            .toString()
+            .getBytes();
+
+        String url = "/image/"
+            + URLEncoder.encode(image.getPath(), StandardCharsets.UTF_8).replace("%2F", "/")
+            + "/annotation/crop";
+        String body = "{\"level\":0,\"z_slices\":0,\"annotations\":"
+            + "[{\"geometry\":\"POLYGON ((1 1, 50 10, 50 50, 10 50, 1 1))\"}]"
+            + ",\"timepoints\":0,\"background_transparency\":0}";
+
+        stubFor(WireMock.post(urlEqualTo(IMS_API_BASE_PATH + url)).withRequestBody(equalTo(body))
+            .willReturn(aResponse().withBody(mockResponse))
+        );
+
+        MvcResult mvcResult = restAbstractSliceControllerMockMvc.perform(get(
+                "/api/abstractslice/{id}/crop.png",
+                image.getId()
+            ).param("location", "POLYGON((1 1,50 10,50 50,10 50,1 1))"))
+            .andExpect(status().isOk())
+            .andReturn();
+        List<LoggedRequest> all = wireMockServer.findAll(RequestPatternBuilder.allRequests());
+        AssertionsForClassTypes.assertThat(mvcResult.getResponse().getContentAsByteArray()).isEqualTo(mockResponse);
+    }
+
+    @Disabled("Randomly fail with ProxyExchange, need to find a solution")
+    @Test
+    @Transactional
+    public void getAbstractSliceWindow() throws Exception {
+        AbstractSlice image = givenTestAbstractSlice();
+
+        byte[] mockResponse = UUID.randomUUID()
+            .toString()
+            .getBytes();
+
+        configureFor("localhost", wireMockServer.port());
+        String url = "/image/"
+            + URLEncoder.encode(image.getPath(), StandardCharsets.UTF_8).replace("%2F", "/")
+            + "/window";
+        String body = "{\"level\":0,\"z_slices\":0,\"timepoints\":0,\"region\":"
+            + "{\"left\":10,\"top\":20,\"width\":30,\"height\":40}}";
+        stubFor(WireMock.post(urlEqualTo(IMS_API_BASE_PATH + url)).withRequestBody(equalTo(body))
+            .willReturn(aResponse().withBody(mockResponse))
+        );
+
+        MvcResult mvcResult = restAbstractSliceControllerMockMvc.perform(get(
+                "/api/abstractslice/{id}/window-10-20-30-40.png",
+                image.getId()
+            ))
+            .andExpect(status().isOk())
+            .andReturn();
+        List<LoggedRequest> all = wireMockServer.findAll(RequestPatternBuilder.allRequests());
+        AssertionsForClassTypes.assertThat(mvcResult.getResponse().getContentAsByteArray()).isEqualTo(mockResponse);
+    }
+
+    private AbstractSlice givenTestAbstractSlice() {
+        AbstractSlice image = builder.givenAnAbstractSlice();
+        image.getImage().setWidth(109240);
+        image.getImage().setHeight(220696);
+        image.getUploadedFile().setFilename("1636379100999/CMU-2/CMU-2.mrxs");
+        image.getUploadedFile().setContentType("MRXS");
+        return image;
+    }
+}

@@ -1,0 +1,99 @@
+# -*- coding: utf-8 -*-
+
+__author__ = "Rubens Ulysse <urubens@uliege.be>"
+__contributors__ = [
+    "Marée Raphaël <raphael.maree@uliege.be>",
+    "Mormont Romain <r.mormont@uliege.be>",
+]
+__copyright__ = (
+    "Copyright 2010-2022 University of Liège, Belgium, http://www.cytomine.be/"
+)
+
+from typing import Any
+
+from cytomine.cytomine import Cytomine
+from cytomine.models.collection import Collection
+from cytomine.models.model import Model
+
+class ImageGroup(Model):
+    def __init__(
+        self,
+        name: str | None = None,
+        id_project: int | None = None,
+        **attributes: Any,
+    ) -> None:
+        super().__init__()
+        self.name = name
+        self.project = id_project
+        self.populate(attributes)
+
+class ImageGroupCollection(Collection):
+    def __init__(
+        self,
+        filters: dict[str, Any] | None = None,
+        max: int = 0,
+        offset: int = 0,
+        **parameters: Any,
+    ) -> None:
+        super().__init__(ImageGroup, filters, max, offset)
+        self._allowed_filters = ["project"]
+        self.set_parameters(parameters)
+
+class ImageGroupImageInstance(Model):
+    def __init__(
+        self,
+        id_image_group: int | None = None,
+        id_image_instance: int | None = None,
+        **attributes: Any,
+    ) -> None:
+        super().__init__()
+        self.group = id_image_group
+        self.image = id_image_instance
+        self.populate(attributes)
+
+    def uri(self) -> str:
+        return f"imagegroup/{self.group}/imageinstance/{self.image}.json"
+
+    def fetch(
+        self,
+        id_image_group: int | None = None,
+        id_image_instance: int | None = None,
+    ) -> bool | Model:
+        self.id = -1
+
+        if self.group is None and id_image_group is None:
+            raise ValueError("Cannot fetch a model with no image group ID.")
+
+        if self.image is None and id_image_instance is None:
+            raise ValueError("Cannot fetch a model with no image instance ID.")
+
+        if id_image_group is not None:
+            self.group = id_image_group
+
+        if id_image_instance is not None:
+            self.image = id_image_instance
+
+        return Cytomine.get_instance().get_model(self, self.query_parameters)
+
+    def update(self, *args: Any, **kwargs: Any) -> bool | Model:
+        raise NotImplementedError(
+            "Cannot update a image group-image instance relation."
+        )
+
+    def __str__(self) -> str:
+        return (
+            f"[{self.callback_identifier}] {self.id} : Group {self.group} "
+            f"- Image {self.image}"
+        )
+
+class ImageGroupImageInstanceCollection(Collection):
+    def __init__(
+        self,
+        filters: dict[str, Any] | None = None,
+        max: int = 0,
+        offset: int = 0,
+        **parameters: Any,
+    ) -> None:
+        super().__init__(ImageGroupImageInstance, filters, max, offset)
+        self._allowed_filters = ["imagegroup", "imageinstance"]
+        self.set_parameters(parameters)

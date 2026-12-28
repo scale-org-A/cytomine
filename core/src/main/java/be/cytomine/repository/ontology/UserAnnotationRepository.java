@@ -1,0 +1,78 @@
+package be.cytomine.repository.ontology;
+
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
+
+import jakarta.persistence.Tuple;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Query;
+
+import be.cytomine.domain.image.ImageInstance;
+import be.cytomine.domain.ontology.UserAnnotation;
+import be.cytomine.domain.project.Project;
+import be.cytomine.dto.annotation.AnnotationLight;
+import be.cytomine.service.UrlApi;
+
+
+public interface UserAnnotationRepository
+    extends JpaRepository<UserAnnotation, Long>, JpaSpecificationExecutor<UserAnnotation> {
+
+    List<UserAnnotation> findAllByProjectAndUserIdIn(Project project, List<Long> layers);
+
+    List<UserAnnotation> findAllByUserIdAndImage(Long userId, ImageInstance imageInstance);
+
+    Long countByProject(Project project);
+
+    Long countByUserIdAndProject(long  userId, Project project);
+
+    Long countByUserId(long userId);
+
+    Long countByProjectAndCreatedAfter(Project project, Date createdMin);
+
+    Long countByProjectAndCreatedBefore(Project project, Date createdMax);
+
+    Long countByProjectAndCreatedBetween(Project project, Date createdMin, Date createdMax);
+
+
+    @Query(
+        value = "SELECT a.id as id, a.project_id as container, '' as url "
+            + "FROM user_annotation a, image_instance ii, abstract_image ai "
+            + "WHERE a.image_id = ii.id "
+            + "AND ii.base_image_id = ai.id "
+            + "AND ai.original_filename NOT LIKE '%ndpi%svs%' "
+            + "AND GeometryType(a.location) != 'POINT' "
+            + "AND ST_Area(a.location) < 1500000 "
+            + "ORDER BY ST_Area(a.location) DESC",
+        nativeQuery = true
+    )
+    List<Tuple> listTuplesLight();
+
+    default List<AnnotationLight> listLight(UrlApi urlApi) {
+        List<AnnotationLight> annotationLights = new ArrayList<>();
+        for (Tuple tuple : listTuplesLight()) {
+            annotationLights.add(new AnnotationLight(
+                    (Long) tuple.get("id"),
+                    (Long) tuple.get("container"),
+                urlApi.getUserAnnotationCropWithAnnotationIdWithMaxSize((Long) tuple.get("id"), 256, "png")
+                )
+            );
+        }
+        return annotationLights;
+    }
+
+
+    @Query(
+        value = "SELECT a.id as id, ST_Distance(a.location, ST_GeometryFromText(:geometry)) "
+            + "FROM user_annotation a "
+            + "WHERE project_id = :projectId",
+        nativeQuery = true
+    )
+    List<Tuple> listAnnotationWithDistance(Long projectId, String geometry);
+
+
+    List<UserAnnotation> findAllByImage(ImageInstance image);
+
+    List<UserAnnotation> findAllByUserId(Long userId);
+}

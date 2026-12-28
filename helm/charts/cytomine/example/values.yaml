@@ -1,0 +1,30 @@
+global:
+  domainName: "cytomine.local"
+
+postgresql:
+  storageClassName:
+pims:
+  imageStorage:
+    storageClassName:
+  tempImageStorage:
+    storageClassName:
+  datasetImportStorage:
+    hostPath:
+      path: /data/dataset
+      type: DirectoryOrCreate
+mongodb:
+  storageClassName:
+app_engine:
+  tasks_namespace:
+
+gateway:
+  installController: true
+  className: envoy-gateway
+
+iam:
+  lsaaiClientIdSecretName: lsaai-client-id
+  lsaaiClientSecretSecretName: lsaai-client-secret
+  lsaaiEndpoint: https://login.aai.lifescience-ri.eu/oidc/.well-known/openid-configuration
+
+images:
+  pullPolicy: IfNotPresent

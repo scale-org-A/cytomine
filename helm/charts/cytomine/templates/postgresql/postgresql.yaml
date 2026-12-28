@@ -1,0 +1,174 @@
+{{ if .Values.postgresql.deploy }}
+
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgis
+  annotations:
+    kube-score/ignore: pod-probes,container-security-context-user-group-id
+  labels:
+    role: postgresql
+    app: {{ include "cytomine.name" . }}
+    component: {{ .Release.Name }}-postgis
+    release: {{ .Release.Name }}
+spec:
+  replicas: 1
+  serviceName: postgis
+  selector:
+    matchLabels:
+      app: postgis
+      release: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        role: postgresql
+        app: postgis
+        release: {{ .Release.Name }}
+    spec:
+      securityContext:
+      {{- include "cytomine.podSecurityContext" . | nindent 8 }}
+      serviceAccountName: {{ include "cytomine.serviceAccountName" . }}
+      {{- with .Values.global.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      volumes:
+        - name: temp
+          emptyDir: {}
+        {{ if not .Values.postgresql.storageClassName -}}
+        - emptyDir: {}
+          name: postgres-storage
+        {{ end }}
+      containers:
+        - name: postgis
+          image: {{ .Values.images.postgis }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          securityContext:
+          {{- include "cytomine.containerSecurityContext" . | nindent 12 }}
+          volumeMounts:
+          - name: postgres-storage
+            mountPath: "/var/lib/postgresql/data"
+            subPath: data
+          - name: postgres-storage
+            mountPath: "/var/lib/postgresql"
+          - name: temp
+            mountPath: /var/run
+            subPath: run
+          - name: temp
+            mountPath: /tmp
+            subPath: tmp
+          - name: temp
+            mountPath: /docker-entrypoint-initdb.d/
+            subPath: entrypoint
+          env:
+          - name: POSTGRES_USER
+            value: {{ .Values.postgresql.user }}
+          - name: POSTGRES_DB
+            value: {{ .Values.postgresql.database }}
+          - name: POSTGRES_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: postgres-core-secret
+                key: password
+          ports:
+            - name: postgres
+              containerPort: {{ .Values.postgresql.port }}
+              protocol: TCP
+          startupProbe:
+            exec:
+              command:
+                - pg_isready
+                - -U
+                - {{ .Values.postgresql.user }}
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 30
+            timeoutSeconds: 5
+          readinessProbe:
+            exec:
+              command:
+                - pg_isready
+                - -U
+                - {{ .Values.postgresql.user }}
+            periodSeconds: 5
+            failureThreshold: 3
+            timeoutSeconds: 5
+          livenessProbe:
+            exec:
+              command:
+                - pg_isready
+                - -U
+                - {{ .Values.postgresql.user }}
+            periodSeconds: 10
+            failureThreshold: 3
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml .Values.postgresql.resources | nindent 12 }}
+      initContainers:
+        {{ if .Values.fixVolumesPermissions -}}
+        - name: fix-previous-permissions
+          image: {{ .Values.images.alpine }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          securityContext:
+            runAsUser: 0
+            runAsGroup: 0
+          volumeMounts:
+          - name: postgres-storage
+            mountPath: "/var/lib/postgresql/"
+          command:
+            - /bin/sh
+            - -c
+            - >
+              set -x;
+              mkdir -p /var/lib/postgresql/data;
+              chown -R {{ .Values.containerSecurity.userID }} /var/lib/postgresql/data;
+          resources:
+            {{- toYaml .Values.postgresql.resources | nindent 12 }}
+        {{ end }}
+        - name: postgis-init
+          image: {{ .Values.images.alpine }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          securityContext:
+          {{- include "cytomine.containerSecurityContext" . | nindent 12 }}
+          volumeMounts:
+          - name: postgres-storage
+            mountPath: "/var/lib/postgresql/"
+          command:
+            - /bin/sh
+            - -c
+            - >
+              set -x;
+              mkdir -p /var/lib/postgresql/data;
+              chown -R {{ .Values.containerSecurity.userID }} /var/lib/postgresql/data && chmod og-rwx /var/lib/postgresql/data;
+          resources:
+            {{- toYaml .Values.postgresql.resources | nindent 12 }}
+
+        - name: extensions
+          securityContext:
+          {{- include "cytomine.containerSecurityContext" . | nindent 14 }}
+          image: {{ .Values.images.postgis }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          command: ["/bin/sh", "-c"]
+          args: ["cp -R /docker-entrypoint-initdb.d/* /docker-entrypoint-initdb.d-copy/ && echo \"CREATE EXTENSION IF NOT EXISTS ltree;\" >> /docker-entrypoint-initdb.d-copy/seed.sql"]
+          volumeMounts:
+          - name: temp
+            mountPath: /docker-entrypoint-initdb.d-copy/
+            subPath: entrypoint
+
+      {{- with .Values.global.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+  {{ if .Values.postgresql.storageClassName -}}
+  volumeClaimTemplates:
+    - metadata:
+        name: postgres-storage
+      spec:
+        storageClassName: {{ .Values.postgresql.storageClassName }}
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: {{ .Values.postgresStorage }}
+  {{ end }}
+{{ end }}

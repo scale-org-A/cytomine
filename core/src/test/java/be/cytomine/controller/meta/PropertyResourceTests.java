@@ -1,0 +1,435 @@
+package be.cytomine.controller.meta;
+
+import java.util.List;
+
+import org.cytomine.common.PostGisTestConfiguration;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.security.test.context.support.WithMockUser;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.annotation.Transactional;
+
+import be.cytomine.BasicInstanceBuilder;
+import be.cytomine.CytomineCoreApplication;
+import be.cytomine.config.MockedUser;
+import be.cytomine.config.MongoTestConfiguration;
+import be.cytomine.config.WiremockRepository;
+import be.cytomine.domain.image.ImageInstance;
+import be.cytomine.domain.meta.Property;
+import be.cytomine.domain.ontology.UserAnnotation;
+import be.cytomine.domain.project.Project;
+import be.cytomine.service.UrlApi;
+import be.cytomine.utils.JsonObject;
+
+import static be.cytomine.authorization.AbstractAuthorizationTest.SUPERADMIN;
+import static org.hamcrest.Matchers.greaterThan;
+import static org.hamcrest.Matchers.hasSize;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@SpringBootTest(classes = CytomineCoreApplication.class)
+@AutoConfigureMockMvc
+@WithMockUser(username = SUPERADMIN)
+@Import({MongoTestConfiguration.class, PostGisTestConfiguration.class, WiremockRepository.class})
+@MockedUser
+public class PropertyResourceTests {
+
+    @Autowired
+    private BasicInstanceBuilder builder;
+
+    @Autowired
+    private MockMvc restPropertyControllerMockMvc;
+    @Autowired
+    private UrlApi urlApi;
+
+    @Test
+    @Transactional
+    public void listAllPropertyForProject() throws Exception {
+        Property property = builder.givenAProperty(builder.givenAProject());
+        restPropertyControllerMockMvc.perform(get("/api/project/{project}/property.json", property.getDomainIdent()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.collection", hasSize(greaterThan(0))))
+            .andExpect(jsonPath("$.collection[?(@.domainIdent=='" + property.getDomainIdent() + "')]").exists());
+    }
+
+    @Test
+    @Transactional
+    public void listAllPropertyForProjectNotExists() throws Exception {
+        Property property = builder.givenAProperty(builder.givenAProject());
+        restPropertyControllerMockMvc.perform(get("/api/project/{project}/property.json", 0L))
+            .andExpect(status().isNotFound());
+    }
+
+    @Test
+    @Transactional
+    public void listAllPropertyForAnnotation() throws Exception {
+        Property property = builder.givenAProperty(builder.givenAUserAnnotation());
+        restPropertyControllerMockMvc.perform(get(
+                "/api/annotation/{annotation}/property.json",
+                property.getDomainIdent()
+            ))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.collection", hasSize(greaterThan(0))))
+            .andExpect(jsonPath("$.collection[?(@.domainIdent=='" + property.getDomainIdent() + "')]").exists());
+    }
+
+    @Test
+    @Transactional
+    public void listAllPropertyForAnnotationNotExists() throws Exception {
+        Property property = builder.givenAProperty(builder.givenAUserAnnotation());
+        restPropertyControllerMockMvc.perform(get("/api/annotation/{annotation}/property.json", 0L))
+            .andExpect(status().isNotFound());
+    }
+
+    @Test
+    @Transactional
+    public void listAllPropertyForImage() throws Exception {
+        Property property = builder.givenAProperty(builder.givenAnImageInstance());
+        restPropertyControllerMockMvc.perform(get(
+                "/api/imageinstance/{image}/property.json",
+                property.getDomainIdent()
+            ))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.collection", hasSize(greaterThan(0))))
+            .andExpect(jsonPath("$.collection[?(@.domainIdent=='" + property.getDomainIdent() + "')]").exists());
+    }
+
+    @Test
+    @Transactional
+    public void listAllPropertyForImageNotExists() throws Exception {
+        Property property = builder.givenAProperty(builder.givenAnImageInstance());
+        restPropertyControllerMockMvc.perform(get("/api/imageinstance/{image}/property.json", 0L))
+            .andExpect(status().isNotFound());
+    }
+
+    @Test
+    @Transactional
+    public void listAllPropertyForDomain() throws Exception {
+        Property property = builder.givenAProperty(builder.givenAnImageInstance());
+        restPropertyControllerMockMvc.perform(get(
+                "/api/domain/{domainClassName}/{domainIdent}/property.json",
+                property.getDomainClassName(), property.getDomainIdent()
+            ))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.collection", hasSize(greaterThan(0))))
+            .andExpect(jsonPath("$.collection[?(@.domainIdent=='" + property.getDomainIdent() + "')]").exists());
+    }
+
+    @Test
+    @Transactional
+    public void listAllPropertyForDomainNotExists() throws Exception {
+        Property property = builder.givenAProperty(builder.givenAnImageInstance());
+        restPropertyControllerMockMvc.perform(get(
+                "/api/domain/{domainClassName}/{domainIdent}/property.json",
+                property.getDomainClassName(), 0
+            ))
+            .andExpect(status().isNotFound());
+    }
+
+    @Test
+    @Transactional
+    public void listKeysAnnotationWithProjectFilter() throws Exception {
+        UserAnnotation userAnnotation = builder.givenAUserAnnotation();
+        Property property = builder.givenAProperty(userAnnotation);
+        restPropertyControllerMockMvc.perform(get("/api/annotation/property/key.json")
+                .param("idProject", userAnnotation.getProject().getId().toString()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.collection", hasSize(greaterThan(0))))
+            .andExpect(jsonPath("$.collection[0]").value(property.getKey()));
+    }
+
+    @Test
+    @Transactional
+    public void listKeysAnnotationWithImageFilter() throws Exception {
+        UserAnnotation userAnnotation = builder.givenAUserAnnotation();
+        Property property = builder.givenAProperty(userAnnotation);
+        restPropertyControllerMockMvc.perform(get("/api/annotation/property/key.json")
+                .param("idImage", userAnnotation.getImage().getId().toString()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.collection", hasSize(greaterThan(0))))
+            .andExpect(jsonPath("$.collection[0]").value(property.getKey()));
+    }
+
+    @Test
+    @Transactional
+    public void listKeysAnnotationWithImageFilterWithUser() throws Exception {
+        UserAnnotation userAnnotation = builder.givenAUserAnnotation();
+        Property property = builder.givenAProperty(userAnnotation);
+        restPropertyControllerMockMvc.perform(get("/api/annotation/property/key.json")
+                .param("idImage", userAnnotation.getImage().getId().toString())
+                .param("user", "true"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.collection", hasSize(greaterThan(0))))
+            .andExpect(jsonPath("$.collection[?(@.key=='" + property.getKey() + "')]").exists())
+            .andExpect(jsonPath("$.collection[?(@.key=='"
+                + property.getKey()
+                + "')].user").value((int) builder.givenSuperAdmin().id()));
+    }
+
+    @Test
+    @Transactional
+    public void listKeysImageinstanceWithProjectFilter() throws Exception {
+        ImageInstance imageInstance = builder.givenAnImageInstance();
+        Property property = builder.givenAProperty(imageInstance);
+        restPropertyControllerMockMvc.perform(get("/api/imageinstance/property/key.json")
+                .param("idProject", imageInstance.getProject().getId().toString()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.collection", hasSize(greaterThan(0))))
+            .andExpect(jsonPath("$.collection[0]").value("key"));
+    }
+
+    @Test
+    @Transactional
+    public void listAnnotationPosition() throws Exception {
+        UserAnnotation userAnnotation = builder.givenAUserAnnotation();
+        Property property = builder.givenAProperty(userAnnotation);
+        restPropertyControllerMockMvc.perform(get(
+                "/api/user/{user}/imageinstance/{image}/annotationposition.json",
+                userAnnotation.getUserId(), userAnnotation.getImage().getId()
+            )
+                .param("key", property.getKey()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.collection", hasSize(greaterThan(0))));
+    }
+
+    @Test
+    @Transactional
+    public void showPropertyForProject() throws Exception {
+        Property property = builder.givenAProperty(builder.givenAProject());
+        restPropertyControllerMockMvc.perform(get(
+                "/api/project/{project}/key/{key}/property.json",
+                property.getDomainIdent(),
+                property.getKey()
+            ))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.key").value(property.getKey()));
+    }
+
+    @Test
+    @Transactional
+    public void showPropertyForProjectNotExists() throws Exception {
+        Property property = builder.givenAProperty(builder.givenAProject());
+        restPropertyControllerMockMvc.perform(get("/api/project/{project}/key/{key}/property.json", 0L, "xxx"))
+            .andExpect(status().isNotFound());
+    }
+
+    @Test
+    @Transactional
+    public void showPropertyForProjectKeyNotExists() throws Exception {
+        Property property = builder.givenAProperty(builder.givenAProject());
+        restPropertyControllerMockMvc.perform(get(
+                "/api/project/{project}/key/{key}/property.json",
+                property.getDomainIdent(),
+                "xxx"
+            ))
+            .andExpect(status().isNotFound());
+    }
+
+    @Test
+    @Transactional
+    public void showPropertyForAnnotation() throws Exception {
+        Property property = builder.givenAProperty(builder.givenAUserAnnotation());
+        restPropertyControllerMockMvc.perform(get(
+                "/api/annotation/{annotation}/key/{key}/property.json",
+                property.getDomainIdent(),
+                property.getKey()
+            ))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.key").value(property.getKey()));
+    }
+
+    @Test
+    @Transactional
+    public void showPropertyForAnnotationNotExists() throws Exception {
+        Property property = builder.givenAProperty(builder.givenAUserAnnotation());
+        restPropertyControllerMockMvc.perform(get("/api/annotation/{annotation}/key/{key}/property.json", 0L, "xxx"))
+            .andExpect(status().isNotFound());
+    }
+
+    @Test
+    @Transactional
+    public void showPropertyForAnnotationKeyNotExists() throws Exception {
+        Property property = builder.givenAProperty(builder.givenAUserAnnotation());
+        restPropertyControllerMockMvc.perform(get(
+                "/api/annotation/{annotation}/key/{key}/property.json",
+                property.getDomainIdent(),
+                "xxx"
+            ))
+            .andExpect(status().isNotFound());
+    }
+
+    @Test
+    @Transactional
+    public void showPropertyForImage() throws Exception {
+        Property property = builder.givenAProperty(builder.givenAnImageInstance());
+        restPropertyControllerMockMvc.perform(get(
+                "/api/imageinstance/{imageinstance}/key/{key}/property.json",
+                property.getDomainIdent(),
+                property.getKey()
+            ))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.key").value(property.getKey()));
+    }
+
+    @Test
+    @Transactional
+    public void showPropertyForImageNotExists() throws Exception {
+        Property property = builder.givenAProperty(builder.givenAnImageInstance());
+        restPropertyControllerMockMvc.perform(get(
+                "/api/imageinstance/{imageinstance}/key/{key}/property.json",
+                0L,
+                "xxx"
+            ))
+            .andExpect(status().isNotFound());
+    }
+
+    @Test
+    @Transactional
+    public void showPropertyForImageKeyNotExists() throws Exception {
+        Property property = builder.givenAProperty(builder.givenAnImageInstance());
+        restPropertyControllerMockMvc.perform(get(
+                "/api/imageinstance/{imageInstance}/key/{key}/property.json",
+                property.getDomainIdent(),
+                "xxx"
+            ))
+            .andExpect(status().isNotFound());
+    }
+
+    @Test
+    @Transactional
+    public void showPropertyForDomain() throws Exception {
+        Property property = builder.givenAProperty(builder.givenAnImageInstance());
+        restPropertyControllerMockMvc.perform(get(
+                "/api/domain/{domainClassName}/{domainIdent}/key/{key}/property.json",
+                property.getDomainClassName(), property.getDomainIdent(), property.getKey()
+            ))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.key").value(property.getKey()));
+    }
+
+    @Test
+    @Transactional
+    public void showPropertyForDomainNotExists() throws Exception {
+        Property property = builder.givenAProperty(builder.givenAnImageInstance());
+        restPropertyControllerMockMvc.perform(get(
+                "/api/domain/{domainClassName}/{domainIdent}/key/{key}/property.json",
+                property.getDomainClassName(), 0, "xxx"
+            ))
+            .andExpect(status().isNotFound());
+    }
+
+    @Test
+    @Transactional
+    public void showPropertyForDomainKeyNotExists() throws Exception {
+        Property property = builder.givenAProperty(builder.givenAnImageInstance());
+        restPropertyControllerMockMvc.perform(get(
+                "/api/domain/{domainClassName}/{domainIdent}/key/{key}/property.json",
+                property.getDomainClassName(), property.getDomainIdent(), "xxx"
+            ))
+            .andExpect(status().isNotFound());
+    }
+
+    @Test
+    @Transactional
+    public void addValidProperty() throws Exception {
+        Property property = builder.givenANotPersistedProperty(builder.givenAProject(), "key", "value");
+        restPropertyControllerMockMvc.perform(post(
+                "/api/domain/{domainClassName}/{domainIdent}/property.json",
+                property.getDomainClassName(),
+                property.getDomainIdent()
+            )
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(property.toJSON(urlApi)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.printMessage").value(true))
+            .andExpect(jsonPath("$.callback").exists())
+            .andExpect(jsonPath("$.callback.propertyID").exists())
+            .andExpect(jsonPath("$.callback.method").value("be.cytomine.AddPropertyCommand"))
+            .andExpect(jsonPath("$.message").exists())
+            .andExpect(jsonPath("$.command").exists())
+            .andExpect(jsonPath("$.property.id").exists());
+    }
+
+    @Test
+    @Transactional
+    public void addValidPropertiesByBatch() throws Exception {
+        Project project = builder.givenAProject();
+        Property property1 = builder.givenANotPersistedProperty(project, "key", "value");
+        Property property2 = builder.givenANotPersistedProperty(project, "key", "value");
+        restPropertyControllerMockMvc.perform(post(
+                "/api/domain/{domainClassName}/{domainIdent}/property.json",
+                property1.getDomainClassName(),
+                property1.getDomainIdent()
+            )
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(JsonObject.toJsonString(List.of(property1.toJsonObject(urlApi),
+                    property2.toJsonObject(urlApi)))))
+            .andExpect(status().isOk());
+    }
+
+    @Test
+    @Transactional
+    public void addValidPropertyOtherPath() throws Exception {
+        Property property = builder.givenANotPersistedProperty(builder.givenAProject(), "key", "value");
+        restPropertyControllerMockMvc.perform(post("/api/property.json")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(property.toJSON(urlApi)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.printMessage").value(true))
+            .andExpect(jsonPath("$.callback").exists())
+            .andExpect(jsonPath("$.callback.propertyID").exists())
+            .andExpect(jsonPath("$.callback.method").value("be.cytomine.AddPropertyCommand"))
+            .andExpect(jsonPath("$.message").exists())
+            .andExpect(jsonPath("$.command").exists())
+            .andExpect(jsonPath("$.property.id").exists());
+    }
+
+    @Test
+    @Transactional
+    public void editValidProperty() throws Exception {
+        Property property = builder.givenANotPersistedProperty(builder.givenAProject(), "key", "value");
+        builder.persistAndReturn(property);
+        restPropertyControllerMockMvc.perform(put(
+                "/api/domain/{domainClassName}/{domainIdent}/property/{id}.json",
+                property.getDomainClassName(),
+                property.getDomainIdent(),
+                property.getId()
+            )
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(property.toJsonObject(urlApi).withChange("value", "v2").toJsonString()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.printMessage").value(true))
+            .andExpect(jsonPath("$.callback").exists())
+            .andExpect(jsonPath("$.callback.propertyID").exists())
+            .andExpect(jsonPath("$.callback.method").value("be.cytomine.EditPropertyCommand"))
+            .andExpect(jsonPath("$.message").exists())
+            .andExpect(jsonPath("$.command").exists())
+            .andExpect(jsonPath("$.property.id").exists())
+            .andExpect(jsonPath("$.property.value").value("v2"));
+
+    }
+
+    @Test
+    @Transactional
+    public void deleteProperty() throws Exception {
+        Property property = builder.givenANotPersistedProperty(builder.givenAProject(), "key", "value");
+        builder.persistAndReturn(property);
+        restPropertyControllerMockMvc.perform(delete(
+                "/api/domain/{domainClassName}/{domainIdent}/property/{id}.json",
+                property.getDomainClassName(),
+                property.getDomainIdent(),
+                property.getId()
+            )
+                .contentType(MediaType.APPLICATION_JSON))
+            .andExpect(status().isOk());
+
+    }
+}

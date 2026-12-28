@@ -1,0 +1,66 @@
+<template>
+  <form @submit.prevent="createImageGroup()">
+    <cytomine-modal :active="active" :title="$t('create-image-group')" @close="$emit('update:active', false)">
+      <b-field :label="$t('name')" :type="{'is-danger': errors.has('name')}" :message="errors.first('name')">
+        <b-input v-model="name" name="name" v-validate="'required'" />
+      </b-field>
+
+      <template #footer>
+        <button class="button" type="button" @click="$emit('update:active', false)">
+          {{$t('button-cancel')}}
+        </button>
+        <button class="button is-link" :disabled="errors.any()">
+          {{$t('button-save')}}
+        </button>
+      </template>
+    </cytomine-modal>
+  </form>
+</template>
+
+<script>
+import { ImageGroup } from '@/api';
+import CytomineModal from '@/components/utils/CytomineModal.vue';
+import { get } from '@/utils/store-helpers';
+
+export default {
+  name: 'add-image-group-modal',
+  props: {
+    active: Boolean
+  },
+  components: { CytomineModal },
+  $_veeValidate: { validator: 'new' },
+  data() {
+    return {
+      name: ''
+    };
+  },
+  computed: {
+    project: get('currentProject/project'),
+  },
+  watch: {
+    active(val) {
+      if (val) {
+        this.name = '';
+      }
+    }
+  },
+  methods: {
+    async createImageGroup() {
+      let result = await this.$validator.validateAll();
+      if (!result) {
+        return;
+      }
+
+      try {
+        let imageGroup = await new ImageGroup({ name: this.name, project: this.project.id }).save();
+        this.$notify({ type: 'success', text: this.$t('notif-success-image-group-creation') });
+        this.$emit('update:active', false);
+        this.$emit('newImageGroup', imageGroup);
+      } catch (error) {
+        console.log(error);
+        this.$notify({ type: 'error', text: this.$t('notif-error-image-group-creation') });
+      }
+    }
+  }
+};
+</script>

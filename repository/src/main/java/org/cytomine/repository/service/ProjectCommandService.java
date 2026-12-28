@@ -1,0 +1,175 @@
+package org.cytomine.repository.service;
+
+import java.sql.Timestamp;
+import java.util.Optional;
+import java.util.Set;
+
+import lombok.Getter;
+import lombok.RequiredArgsConstructor;
+import org.cytomine.common.authorizationapi.model.permissionrequest.CytomineInstanceRequestedPermission;
+import org.cytomine.common.authorizationapi.model.permissionrequest.CytomineRequestedPermission;
+import org.cytomine.common.beans.authorization.verifier.AuthorizationVerifier;
+import org.cytomine.common.repository.model.command.payload.request.ProjectCommandPayload;
+import org.cytomine.common.repository.model.command.payload.response.ProjectListRowResponse;
+import org.cytomine.common.repository.model.command.payload.response.ProjectResponse;
+import org.cytomine.common.repository.model.command.request.CreateCommandRequest;
+import org.cytomine.common.repository.model.command.request.CreateProjectCommand;
+import org.cytomine.common.repository.model.command.request.DeleteCommandRequest;
+import org.cytomine.common.repository.model.command.request.DeleteProjectCommand;
+import org.cytomine.common.repository.model.command.request.UpdateCommandRequest;
+import org.cytomine.common.repository.model.command.request.UpdateProjectCommand;
+import org.cytomine.common.repository.model.list.filtered.ProjectListAvailableFiltersPayload;
+import org.cytomine.common.repository.model.project.payload.CreateProject;
+import org.cytomine.common.repository.model.project.payload.UpdateProject;
+import org.cytomine.repository.mapper.CommandMapper;
+import org.cytomine.repository.mapper.ProjectMapper;
+import org.cytomine.repository.persistence.CommandV2Repository;
+import org.cytomine.repository.persistence.OntologyRepository;
+import org.cytomine.repository.persistence.ProjectListAvailableFilters;
+import org.cytomine.repository.persistence.ProjectListRow;
+import org.cytomine.repository.persistence.ProjectRepository;
+import org.cytomine.repository.persistence.entity.OntologyEntity;
+import org.cytomine.repository.persistence.entity.ProjectEntity;
+import org.springframework.stereotype.Component;
+
+import static org.cytomine.common.authorizationapi.model.permission.CytomineInstancePermission.CAN_CREATE_PROJECT;
+
+@Component
+@RequiredArgsConstructor
+@Getter
+public class ProjectCommandService
+    implements CRUDCommandService<CreateProject, UpdateProject, ProjectCommandPayload, ProjectEntity, ProjectResponse> {
+    private static final String MODE_CLASSIC = "CLASSIC";
+    private static final String MODE_READ_ONLY = "READ_ONLY";
+    private static final String MODE_RESTRICTED = "RESTRICTED";
+
+    private final ACLService aclService;
+    private final CommandV2Repository commandV2Repository;
+    private final CommandMapper commandMapper;
+    private final OntologyRepository ontologyRepository;
+    private final ProjectMapper projectMapper;
+    private final ProjectRepository projectRepository;
+    private final AuthorizationVerifier authorizationVerifier;
+
+    public Set<CytomineRequestedPermission> getCreatePermissions(long userId) {
+        return Set.of(new CytomineInstanceRequestedPermission(CAN_CREATE_PROJECT));
+    }
+
+    @Override
+    public ProjectEntity updateEntityWithEntity(ProjectEntity entity, UpdateProject payload, Timestamp now) {
+        payload.name().ifPresent(entity::setName);
+        payload.ontology().ifPresent(entity::setOntologyId);
+        payload.blindMode().ifPresent(entity::setBlindMode);
+        payload.areImagesDownloadable().ifPresent(entity::setAreImagesDownloadable);
+        payload.isClosed().ifPresent(entity::setClosed);
+        payload.hideUsersLayers().ifPresent(entity::setHideUsersLayers);
+        payload.hideAdminsLayers().ifPresent(entity::setHideAdminsLayers);
+        if (payload.isReadOnly().isPresent() || payload.isRestricted().isPresent()) {
+            entity.setMode(toMode(payload.isReadOnly().orElse(false), payload.isRestricted().orElse(false)));
+        }
+        entity.setUpdated(now);
+        return entity;
+    }
+
+    @Override
+    public ProjectEntity updateEntityWithPayload(ProjectEntity entity, ProjectCommandPayload payload, Timestamp now) {
+        return projectMapper.updateWithPayload(entity, payload, now);
+    }
+
+    @Override
+    public ProjectResponse mapToResponse(ProjectEntity entity) {
+        return projectMapper.mapToProjectResponse(
+            entity,
+            Optional.ofNullable(entity.getOntologyId()).flatMap(ontologyRepository::findById)
+                .map(OntologyEntity::getName),
+            MODE_READ_ONLY.equals(entity.getMode()),
+            MODE_RESTRICTED.equals(entity.getMode())
+        );
+    }
+
+    public ProjectListRowResponse mapToResponse(ProjectListRow row, Set<String> currentUserRoles) {
+        return projectMapper.mapToResponse(row, currentUserRoles);
+    }
+
+    public ProjectListAvailableFiltersPayload mapFilters(ProjectListAvailableFilters projectListAvailableFilters) {
+        return projectMapper.mapFilters(projectListAvailableFilters);
+    }
+
+    @Override
+    public ProjectEntity mapCreateToEntity(CreateProject createPayload, long userId, Timestamp creationDate) {
+        return projectMapper.mapToProjectEntity(
+            createPayload,
+            toMode(createPayload.isReadOnly(), createPayload.isRestricted()),
+            creationDate
+        );
+    }
+
+    @Override
+    public ProjectCommandPayload map(ProjectEntity entity) {
+        return projectMapper.mapToCommandPayload(entity);
+    }
+
+    @Override
+    public ProjectEntity save(ProjectEntity entity) {
+        return projectRepository.save(entity);
+    }
+
+    @Override
+    public UpdateCommandRequest<ProjectCommandPayload> mapUpdateCommand(
+        long userId,
+        ProjectCommandPayload before,
+        ProjectCommandPayload after
+    ) {
+        return new UpdateProjectCommand(before, after, userId);
+    }
+
+    @Override
+    public CreateCommandRequest<ProjectCommandPayload> mapCreateCommand(long userId, ProjectCommandPayload after) {
+        return new CreateProjectCommand(after, userId);
+    }
+
+    @Override
+    public DeleteCommandRequest<ProjectCommandPayload> mapDeleteCommand(long userId, ProjectCommandPayload before) {
+        return new DeleteProjectCommand(before, userId);
+    }
+
+    @Override
+    public Optional<ProjectEntity> get(long id) {
+        return projectRepository.findById(id);
+    }
+
+    @Override
+    public void afterCreate(long userId, ProjectCommandPayload payload) {
+        aclService.grantProjectOwnerPermission(userId, payload.id());
+    }
+
+    @Override
+    public boolean canWriteId(long userId, long id) {
+        return aclService.canWriteProject(userId, id);
+    }
+
+    @Override
+    public boolean canDeleteId(long userId, long id) {
+        return aclService.canDeleteProject(userId, id);
+    }
+
+    @Override
+    public boolean canWriteAclId(long userId, long id) {
+        return canWriteId(userId, id);
+    }
+
+    @Override
+    public boolean canDeleteAclId(long userId, long id) {
+        return canDeleteId(userId, id);
+    }
+
+    private String toMode(boolean isReadOnly, boolean isRestricted) {
+        if (isReadOnly) {
+            return MODE_READ_ONLY;
+        }
+        if (isRestricted) {
+            return MODE_RESTRICTED;
+        }
+        return MODE_CLASSIC;
+    }
+}

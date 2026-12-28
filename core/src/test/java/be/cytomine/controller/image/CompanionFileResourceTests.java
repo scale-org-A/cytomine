@@ -1,0 +1,224 @@
+package be.cytomine.controller.image;
+
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
+
+import com.github.tomakehurst.wiremock.WireMockServer;
+import jakarta.transaction.Transactional;
+import org.cytomine.common.PostGisTestConfiguration;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.security.test.context.support.WithMockUser;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+
+import be.cytomine.BasicInstanceBuilder;
+import be.cytomine.CytomineCoreApplication;
+import be.cytomine.config.MongoTestConfiguration;
+import be.cytomine.config.WiremockRepository;
+import be.cytomine.domain.image.CompanionFile;
+import be.cytomine.service.UrlApi;
+import be.cytomine.utils.JsonObject;
+
+import static be.cytomine.authorization.AbstractAuthorizationTest.SUPERADMIN;
+import static be.cytomine.service.middleware.ImageServerService.IMS_API_BASE_PATH;
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.configureFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.get;
+import static com.github.tomakehurst.wiremock.client.WireMock.stubFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
+import static org.assertj.core.api.AssertionsForInterfaceTypes.assertThat;
+import static org.hamcrest.Matchers.greaterThanOrEqualTo;
+import static org.hamcrest.Matchers.hasSize;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@SpringBootTest(classes = CytomineCoreApplication.class)
+@AutoConfigureMockMvc
+@WithMockUser(username = SUPERADMIN)
+@Import({MongoTestConfiguration.class, PostGisTestConfiguration.class, WiremockRepository.class})
+@Transactional
+public class CompanionFileResourceTests {
+
+    private static final WireMockServer wireMockServer = WiremockRepository.SERVER;
+    @Autowired
+    private BasicInstanceBuilder builder;
+    @Autowired
+    private MockMvc restCompanionFileControllerMockMvc;
+    @Autowired
+    private UrlApi urlApi;
+    @Autowired
+    private WiremockRepository wiremockRepository;
+
+    @Test
+    @Transactional
+    public void listCompanionFileByAbstractImage() throws Exception {
+        CompanionFile companionFile = builder.givenACompanionFile(builder.givenAnAbstractImage());
+
+        restCompanionFileControllerMockMvc.perform(get(
+                "/api/abstractimage/{id}/companionfile.json",
+                companionFile.getImage().getId()
+            ))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.collection", hasSize(greaterThanOrEqualTo(1))))
+            .andExpect(jsonPath("$.collection[?(@.id==" + companionFile.getId() + ")]").exists());
+    }
+
+    @Test
+    @Transactional
+    public void listCompanionFileByUploadedFile() throws Exception {
+        CompanionFile companionFile = builder.givenACompanionFile(builder.givenAnAbstractImage());
+
+        restCompanionFileControllerMockMvc.perform(get(
+                "/api/uploadedfile/{id}/companionfile.json",
+                companionFile.getUploadedFile().getId()
+            ))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.collection", hasSize(greaterThanOrEqualTo(1))))
+            .andExpect(jsonPath("$.collection[?(@.id==" + companionFile.getId() + ")]").exists());
+    }
+
+    @Test
+    @Transactional
+    public void getAnCompanionFile() throws Exception {
+        CompanionFile image = builder.givenACompanionFile(builder.givenAnAbstractImage());
+
+        restCompanionFileControllerMockMvc.perform(get("/api/companionfile/{id}.json", image.getId()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.id").value(image.getId().intValue()))
+            .andExpect(jsonPath("$.class").value("be.cytomine.domain.image.CompanionFile"))
+            .andExpect(jsonPath("$.created").exists())
+            .andExpect(jsonPath("$.originalFilename").hasJsonPath())
+            .andExpect(jsonPath("$.filename").hasJsonPath())
+            .andExpect(jsonPath("$.type").hasJsonPath());
+    }
+
+    @Test
+    @Transactional
+    public void getAnCompanionFileNotExist() throws Exception {
+        restCompanionFileControllerMockMvc.perform(get("/api/companionfile/{id}.json", 0))
+            .andExpect(status().isNotFound())
+            .andExpect(jsonPath("$.errors.message").exists());
+    }
+
+    @Test
+    @Transactional
+    public void getAnCompanionFileFromUploadedFile() throws Exception {
+        CompanionFile image =
+            builder.givenACompanionFile(builder.givenAnAbstractImage());
+
+        restCompanionFileControllerMockMvc.perform(get(
+                "/api/uploadedfile/{id}/companionfile.json",
+                image.getUploadedFile().getId()
+            ))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.collection", hasSize(greaterThanOrEqualTo(1))))
+            .andExpect(jsonPath("$.collection[?(@.id==" + image.getId() + ")]").exists());
+    }
+
+    @Test
+    @Transactional
+    public void addValidCompanionFile() throws Exception {
+        CompanionFile companionFile = builder.givenANotPersistedCompanionFile(builder.givenAnAbstractImage());
+        restCompanionFileControllerMockMvc.perform(post("/api/companionfile.json")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(companionFile.toJSON(urlApi)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.printMessage").value(true))
+            .andExpect(jsonPath("$.callback").exists())
+            .andExpect(jsonPath("$.callback.companionfileID").exists())
+            .andExpect(jsonPath("$.message").exists())
+            .andExpect(jsonPath("$.command").exists())
+            .andExpect(jsonPath("$.companionfile.id").exists());
+    }
+
+    @Test
+    @Transactional
+    public void editValidCompanionFile() throws Exception {
+        CompanionFile companionFile = builder.givenACompanionFile(builder.givenAnAbstractImage());
+        JsonObject jsonObject = companionFile.toJsonObject(urlApi);
+        jsonObject.put("filename", "toto");
+        restCompanionFileControllerMockMvc.perform(put("/api/companionfile/{id}.json", companionFile.getId())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(jsonObject.toJsonString()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.printMessage").value(true))
+            .andExpect(jsonPath("$.callback").exists())
+            .andExpect(jsonPath("$.callback.companionfileID").exists())
+            .andExpect(jsonPath("$.callback.method").value("be.cytomine.EditCompanionFileCommand"))
+            .andExpect(jsonPath("$.message").exists())
+            .andExpect(jsonPath("$.command").exists())
+            .andExpect(jsonPath("$.companionfile.id").exists())
+            .andExpect(jsonPath("$.companionfile.filename").value("toto"));
+    }
+
+    @Test
+    @Transactional
+    public void deleteCompanionFile() throws Exception {
+        CompanionFile companionFile = builder.givenACompanionFile(builder.givenAnAbstractImage());
+        restCompanionFileControllerMockMvc.perform(delete("/api/companionfile/{id}.json", companionFile.getId()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.printMessage").value(true))
+            .andExpect(jsonPath("$.callback").exists())
+            .andExpect(jsonPath("$.callback.companionfileID").exists())
+            .andExpect(jsonPath("$.callback.method").value("be.cytomine.DeleteCompanionFileCommand"))
+            .andExpect(jsonPath("$.message").exists())
+            .andExpect(jsonPath("$.command").exists())
+            .andExpect(jsonPath("$.companionfile.id").exists());
+    }
+
+    @Test
+    @Transactional
+    public void getCompanionFileUploader() throws Exception {
+        CompanionFile companionFile = builder.givenACompanionFile(builder.givenAnAbstractImage());
+        wiremockRepository.stubUser(builder.givenSuperAdmin());
+
+        restCompanionFileControllerMockMvc.perform(get("/api/companionfile/{id}/user.json", companionFile.getId()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.id").value(builder.givenSuperAdmin().id()));
+    }
+
+    @Test
+    @Transactional
+    public void getCompanionFileUploaderWithUnexistingCompanionFile() throws Exception {
+        restCompanionFileControllerMockMvc.perform(get("/api/companionfile/{id}/user.json", 0))
+            .andExpect(status().isNotFound());
+    }
+
+    @Test
+    public void downloadCompanionFile() throws Exception {
+        CompanionFile companionFile = builder.givenACompanionFile(builder.givenAnAbstractImage());
+        companionFile.setFilename("1636379100999/CMU-2/CMU-2.mrxs");
+        companionFile.getUploadedFile().setFilename("1636379100999/CMU-2/CMU-2.mrxs");
+        companionFile.getUploadedFile().setContentType("MRXS");
+        companionFile.getUploadedFile().setOriginalFilename("CMU-2.mrxs");
+
+        byte[] mockResponse = UUID.randomUUID().toString().getBytes();
+        configureFor("localhost", wireMockServer.port());
+        stubFor(get(urlEqualTo(IMS_API_BASE_PATH + "/file/" + URLEncoder.encode(
+                companionFile.getPath(),
+                StandardCharsets.UTF_8
+            ).replace("%2F", "/") + "/export?filename=CMU-2.mrxs"))
+                .willReturn(
+                    aResponse().withBody(mockResponse)
+                )
+        );
+
+        MvcResult mvcResult = restCompanionFileControllerMockMvc.perform(get(
+                "/api/companionfile/{id}/download",
+                companionFile.getId()
+            ))
+            .andExpect(status().isOk())
+            .andReturn();
+        assertThat(mvcResult.getResponse().getContentAsByteArray()).isEqualTo(mockResponse);
+    }
+}

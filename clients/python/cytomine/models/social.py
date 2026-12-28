@@ -1,0 +1,226 @@
+# -*- coding: utf-8 -*-
+
+from typing import Any
+
+from cytomine.models.collection import Collection
+from cytomine.models.model import Model
+
+class Position(Model):
+    def __init__(self) -> None:
+        super().__init__()
+        self.user = None
+        self.image = None
+        self.slice = None
+        self.project = None
+        self.broadcast = None
+        self.location = None
+        self.zoom = None
+        self.rotation = None
+        self.x = None
+        self.y = None
+
+    def save(self, *args: Any, **kwargs: Any) -> bool | Model:
+        raise NotImplementedError("Cannot save a new position by client.")
+
+    def delete(self, *args: Any, **kwargs: Any) -> bool:
+        raise NotImplementedError("Cannot delete a position.")
+
+    def update(self, *args: Any, **kwargs: Any) -> bool | Model:
+        raise NotImplementedError("Cannot update a position.")
+
+class PositionCollection(Collection):
+    def __init__(
+        self,
+        filters: dict[str, Any] | None = None,
+        max: int = 0,
+        offset: int = 0,
+        **parameters: Any,
+    ) -> None:
+        super().__init__(Position, filters, max, offset)
+        self._allowed_filters = ["imageinstance", "sliceinstance"]
+
+        self.user = None
+        self.afterThan = None
+        self.beforeThan = None
+        self.showDetails = True
+        self.set_parameters(parameters)
+
+    @property
+    def callback_identifier(self) -> str:
+        return "positions"
+
+class AnnotationAction(Model):
+    def __init__(self) -> None:
+        super().__init__()
+        self.user = None
+        self.image = None
+        self.slice = None
+        self.project = None
+        self.annotationClassName = None
+        self.annotationIdent = None
+        self.annotationCreator = None
+        self.action = None
+
+    def save(self, *args: Any, **kwargs: Any) -> bool | Model:
+        raise NotImplementedError("Cannot save a new annotation action by client.")
+
+    def delete(self, *args: Any, **kwargs: Any) -> bool:
+        raise NotImplementedError("Cannot delete an annotation action.")
+
+    def update(self, *args: Any, **kwargs: Any) -> bool | Model:
+        raise NotImplementedError("Cannot update an annotation action.")
+
+    @property
+    def callback_identifier(self) -> str:
+        return "annotation_action"
+
+class AnnotationActionCollection(Collection):
+    def __init__(
+        self,
+        filters: dict[str, Any] | None = None,
+        max: int = 0,
+        offset: int = 0,
+        **parameters: Any,
+    ) -> None:
+        super().__init__(AnnotationAction, filters, max, offset)
+        self._allowed_filters = ["imageinstance"]
+
+        self.user = None
+        self.afterThan = None
+        self.beforeThan = None
+        self.set_parameters(parameters)
+
+    @property
+    def callback_identifier(self) -> str:
+        return "annotation_action"
+
+class ProjectConnection(Model):
+    def __init__(
+        self,
+        project: int | None = None,
+        user: int | None = None,
+        **attributes: Any,
+    ) -> None:
+        super().__init__()
+        self.project = project
+        self.user = user
+        self.countViewedImages = None
+        self.countCreatedAnnotations = None
+        self.os = None
+        self.created = None
+        self.browser = None
+        self.browserVersion = None
+        self.time = None
+        self.updated = None
+        self.deleted = None
+        self.name = None
+
+        self.populate(attributes)
+
+    def save(self, *args: Any, **kwargs: Any) -> bool | Model:
+        raise NotImplementedError("Cannot save a ProjectConnection by client.")
+
+    def delete(self, *args: Any, **kwargs: Any) -> bool:
+        raise NotImplementedError("Cannot delete a ProjectConnection by client.")
+
+    def update(self, *args: Any, **kwargs: Any) -> bool | Model:
+        raise NotImplementedError("Cannot update a ProjectConnection by client.")
+
+    def fetch(self, *args: Any, **kwargs: Any) -> bool | Model:
+        raise NotImplementedError("Cannot fetch a ProjectConnection by client.")
+
+    def __str__(self) -> str:
+        return (
+            f"[{self.callback_identifier}] {self.id}: "
+            f"[user] {self.user}, [project] {self.project}"
+        )
+
+class ProjectConnectionCollection(Collection):
+    def __init__(
+        self,
+        project: int,
+        user: int,
+        filters: dict[str, Any] | None = None,
+        max: int = 0,
+        offset: int = 0,
+        **parameters: Any,
+    ) -> None:
+        super().__init__(ProjectConnection, filters, max, offset)
+        self._allowed_filters = [None]
+        self.project = project
+        self.user = user
+        self.set_parameters(parameters)
+
+    def uri(self, without_filters: bool = False) -> str:
+        return f"project/{self.project}/userconnection/{self.user}.json"
+
+    def save(self, *args: Any, **kwargs: Any) -> bool | Collection:
+        raise NotImplementedError(
+            "Cannot save a ProjectConnection collection by client."
+        )
+
+class ImageConsultation(Model):
+    def __init__(
+        self,
+        image: int | None = None,
+        user: int | None = None,
+        **attributes: Any,
+    ) -> None:
+        super().__init__()
+        self.project = None
+        self.user = user
+        self.image = image
+        self.imageName = None
+        self.imageThumb = None
+        self.mode = None
+        self.projectConnection = None
+        self.time = None
+        self.updated = None
+        self.countCreatedAnnotations = None
+        self.created = None
+        self.deleted = None
+        self.name = None
+
+        self.populate(attributes)
+
+    def save(self, *args: Any, **kwargs: Any) -> bool | Model:
+        raise NotImplementedError("Cannot save a ImageConsultation by client.")
+
+    def delete(self, *args: Any, **kwargs: Any) -> bool:
+        raise NotImplementedError("Cannot delete a ImageConsultation by client.")
+
+    def update(self, *args: Any, **kwargs: Any) -> bool | Model:
+        raise NotImplementedError("Cannot update a ImageConsultation by client.")
+
+    def fetch(self, *args: Any, **kwargs: Any) -> bool | Model:
+        raise NotImplementedError("Cannot fetch a ImageConsultation by client.")
+
+    def __str__(self) -> str:
+        return (
+            f"[{self.callback_identifier}] {self.id}: "
+            f"[user] {self.user}, [image] {self.image}"
+        )
+
+class ImageConsultationCollection(Collection):
+    def __init__(
+        self,
+        project: int,
+        user: int,
+        filters: dict[str, Any] | None = None,
+        max: int = 0,
+        offset: int = 0,
+        **parameters: Any,
+    ) -> None:
+        super().__init__(ImageConsultation, filters, max, offset)
+        self._allowed_filters = [None]
+        self.project = project
+        self.user = user
+        self.set_parameters(parameters)
+
+    def uri(self, without_filters: bool = False) -> str:
+        return f"project/{self.project}/user/{self.user}/imageconsultation.json"
+
+    def save(self, *args: Any, **kwargs: Any) -> bool | Collection:
+        raise NotImplementedError(
+            "Cannot save a ImageConsultation collection by client."
+        )

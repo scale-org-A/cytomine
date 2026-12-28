@@ -1,0 +1,104 @@
+package be.cytomine.controller.project;
+
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.cytomine.common.exceptions.ObjectNotFoundException;
+import org.cytomine.common.repository.http.UserHttpContract;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import be.cytomine.controller.RestCytomineController;
+import be.cytomine.domain.project.Project;
+import be.cytomine.domain.project.ProjectRepresentativeUser;
+import be.cytomine.service.project.ProjectRepresentativeUserService;
+import be.cytomine.service.project.ProjectService;
+import be.cytomine.service.utils.TaskService;
+import be.cytomine.utils.JsonObject;
+import be.cytomine.utils.Task;
+
+@RestController
+@RequestMapping("/api")
+@Slf4j
+@RequiredArgsConstructor
+public class RestProjectRepresentativeUserController extends RestCytomineController {
+
+    private final ProjectRepresentativeUserService projectRepresentativeUserService;
+
+    private final TaskService taskService;
+
+    private final ProjectService projectService;
+
+    private final UserHttpContract userHttpContract;
+
+    @GetMapping("/project/{id}/representative.json")
+    public ResponseEntity<String> listByProject(
+        @PathVariable Long id
+    ) {
+        log.debug("REST request to list projectRepresentativeUsers for project {}", id);
+        Project project = projectService.find(id)
+            .orElseThrow(() -> new ObjectNotFoundException("Project", id));
+        return responseSuccess(projectRepresentativeUserService.listByProject(project));
+    }
+
+    @GetMapping("/project/{project}/representative/{id}.json")
+    public ResponseEntity<String> show(
+        @PathVariable("project") Long projectId,
+        @PathVariable Long id
+    ) {
+        log.debug("REST request to get ProjectRepresentativeUser : {}", id);
+        Project project = projectService.find(projectId)
+            .orElseThrow(() -> new ObjectNotFoundException("Project", projectId));
+        return projectRepresentativeUserService.find(id)
+            .map(this::responseSuccess)
+            .orElseGet(() -> responseNotFound("ProjectRepresentativeUser", id));
+    }
+
+    @PostMapping("/project/{id}/representative.json")
+    public ResponseEntity<String> add(
+        @PathVariable Long id,
+        @RequestBody JsonObject json
+    ) {
+        log.debug("REST request to save ProjectRepresentativeUser : " + json);
+        return add(projectRepresentativeUserService, json);
+    }
+
+    @DeleteMapping({"/project/{project}/representative/{id}.json", "/project/{project}/representative.json"})
+    public ResponseEntity<String> delete(
+        @PathVariable(value = "project", required = true) Long projectId,
+        @PathVariable(required = false) Long id,
+        @RequestParam(value = "user", required = false) Long userId,
+        @RequestParam(required = false) Long task
+    ) {
+        log.debug("REST request to delete ProjectRepresentativeUser");
+
+        ProjectRepresentativeUser projectRepresentativeUser;
+        if (id != null) {
+            projectRepresentativeUser = projectRepresentativeUserService.find(id)
+                .orElseThrow(() -> new ObjectNotFoundException("ProjectRepresentativeUser", id));
+        } else {
+            Project project = projectService.find(projectId)
+                .orElseThrow(() -> new ObjectNotFoundException("Project", projectId));
+            userHttpContract.get(userId)
+                .orElseThrow(() -> new ObjectNotFoundException("User", userId));
+            projectRepresentativeUser = projectRepresentativeUserService.find(project, userId)
+                .orElseThrow(() -> new ObjectNotFoundException(
+                    "ProjectRepresentativeUser",
+                    JsonObject.of("project", projectId, "user", userId).toJsonString()
+                ));
+        }
+        Task existingTask = taskService.get(task);
+        return delete(
+            projectRepresentativeUserService,
+            JsonObject.of("id", projectRepresentativeUser.getId()),
+            existingTask
+        );
+    }
+
+}

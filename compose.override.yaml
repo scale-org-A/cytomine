@@ -1,0 +1,45 @@
+services:
+  web-ui:
+    image: cytomine/web-ui:latest
+    build:
+      context: ./web-ui/
+
+  pims:
+    image: cytomine/pims:latest
+    build:
+      context: ./
+      dockerfile: ./pims/Dockerfile
+
+  app-engine:
+    image: cytomine/app-engine:latest
+    build:
+      context: ./
+      dockerfile: ./app-engine/Dockerfile
+
+  core:
+    image: cytomine/core:latest
+    build:
+      context: ./
+      dockerfile: ./core/Dockerfile
+
+  cbir:
+    image: cytomine/cbir:latest
+    build:
+      context: ./cbir/
+
+  sam:
+    image: cytomine/sam:latest
+    build:
+      context: ./sam/
+
+  repository:
+    image: cytomine/repository:latest
+    build:
+      context: ./
+      dockerfile: ./repository/Dockerfile
+
+  authorization-api:
+    image: cytomine/authorization-api:latest
+    build:
+      context: ./
+      dockerfile: ./authorization-api/Dockerfile

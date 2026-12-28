@@ -1,0 +1,108 @@
+package be.cytomine.authorization;
+
+import jakarta.transaction.Transactional;
+import org.junit.jupiter.api.Test;
+import org.springframework.security.acls.domain.BasePermission;
+import org.springframework.security.test.context.support.WithMockUser;
+
+@Transactional
+public abstract class CRUDAuthorizationTest extends CRDAuthorizationTest {
+
+    protected abstract void whenIEditDomain();
+
+    @Test
+    @WithMockUser(username = SUPERADMIN)
+    public void adminCanEditDomain() {
+        if (minimalRoleForEdit().isPresent() && minimalRoleForEdit().get().equals("CREATOR")) {
+            expectOK(this::whenIEditDomain);
+        } else if (isPermissionRoleForbidden(minimalRoleForEdit(), "ROLE_SUPERADMIN")) {
+            expectForbidden(this::whenIEditDomain);
+        } else {
+            expectOK(this::whenIEditDomain);
+        }
+    }
+
+    @Test
+    @WithMockUser(username = USER_ACL_ADMIN)
+    public void userWithAdminPermissionEditDomain() {
+        if (minimalRoleForEdit().isPresent() && minimalRoleForEdit().get().equals("CREATOR")) {
+            expectForbidden(this::whenIEditDomain);
+        } else if (isPermissionForbidden(minimalPermissionForEdit(), BasePermission.ADMINISTRATION)) {
+            expectForbidden(this::whenIEditDomain);
+        } else {
+            expectOK(this::whenIEditDomain);
+        }
+    }
+
+    @Test
+    @WithMockUser(username = USER_ACL_DELETE)
+    public void userWithDeletePermissionEditDomain() {
+        if (minimalRoleForEdit().isPresent() && minimalRoleForEdit().get().equals("CREATOR")) {
+            expectForbidden(this::whenIEditDomain);
+        } else if (isPermissionForbidden(minimalPermissionForEdit(), BasePermission.DELETE)) {
+            expectForbidden(this::whenIEditDomain);
+        } else {
+            expectOK(this::whenIEditDomain);
+        }
+    }
+
+    @Test
+    @WithMockUser(username = USER_ACL_CREATE)
+    public void userWithCreatePermissionEditDomain() {
+        if (minimalRoleForEdit().isPresent() && minimalRoleForEdit().get().equals("CREATOR")) {
+            expectForbidden(this::whenIEditDomain);
+        } else if (isPermissionForbidden(minimalPermissionForEdit(), BasePermission.CREATE)) {
+            expectForbidden(this::whenIEditDomain);
+        } else {
+            expectOK(this::whenIEditDomain);
+        }
+    }
+
+    @Test
+    @WithMockUser(username = USER_ACL_WRITE)
+    public void userWithWritePermissionEditDomain() {
+        if (minimalRoleForEdit().isPresent() && minimalRoleForEdit().get().equals("CREATOR")) {
+            expectForbidden(this::whenIEditDomain);
+        } else if (isPermissionForbidden(minimalPermissionForEdit(), BasePermission.WRITE)) {
+            expectForbidden(this::whenIEditDomain);
+        } else {
+            expectOK(this::whenIEditDomain);
+        }
+    }
+
+    @Test
+    @WithMockUser(username = USER_ACL_READ)
+    public void userWithReadPermissionEditDomain() {
+        if (minimalRoleForEdit().isPresent() && minimalRoleForEdit().get().equals("CREATOR")) {
+            expectForbidden(this::whenIEditDomain);
+        } else if (isPermissionForbidden(minimalPermissionForEdit(), BasePermission.READ)) {
+            expectForbidden(this::whenIEditDomain);
+        } else {
+            expectOK(this::whenIEditDomain);
+        }
+    }
+
+    @Test
+    @WithMockUser(username = USER_NO_ACL)
+    public void userWithoutPermissionEditDomain() {
+        if (minimalRoleForEdit().isPresent() && minimalRoleForEdit().get().equals("CREATOR")) {
+            expectForbidden(this::whenIEditDomain);
+        } else if (isPermissionForbidden(minimalPermissionForEdit(), null)) {
+            expectForbidden(this::whenIEditDomain);
+        } else {
+            expectOK(this::whenIEditDomain);
+        }
+    }
+
+    @Test
+    @WithMockUser(username = GUEST)
+    public void guestEditDomain() {
+        if (minimalRoleForEdit().isPresent() && minimalRoleForEdit().get().equals("CREATOR")) {
+            expectForbidden(this::whenIEditDomain);
+        } else if (isPermissionRoleForbidden(minimalRoleForEdit(), "ROLE_GUEST")) {
+            expectForbidden(this::whenIEditDomain);
+        } else {
+            expectOK(this::whenIEditDomain);
+        }
+    }
+}

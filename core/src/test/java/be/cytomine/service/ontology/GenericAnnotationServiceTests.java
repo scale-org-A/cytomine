@@ -1,0 +1,115 @@
+package be.cytomine.service.ontology;
+
+import java.util.List;
+
+import jakarta.persistence.EntityManager;
+import jakarta.transaction.Transactional;
+import org.cytomine.common.PostGisTestConfiguration;
+import org.junit.jupiter.api.Test;
+import org.locationtech.jts.io.ParseException;
+import org.locationtech.jts.io.WKTReader;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.security.test.context.support.WithMockUser;
+
+import be.cytomine.BasicInstanceBuilder;
+import be.cytomine.CytomineCoreApplication;
+import be.cytomine.config.MockedUser;
+import be.cytomine.config.MongoTestConfiguration;
+import be.cytomine.config.WiremockRepository;
+import be.cytomine.domain.ontology.AnnotationDomain;
+import be.cytomine.domain.ontology.ReviewedAnnotation;
+import be.cytomine.domain.ontology.UserAnnotation;
+import be.cytomine.service.CommandService;
+import be.cytomine.service.command.TransactionService;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+@SpringBootTest(classes = CytomineCoreApplication.class)
+@AutoConfigureMockMvc
+@WithMockUser(authorities = "ROLE_SUPER_ADMIN", username = "superadmin")
+@Import({MongoTestConfiguration.class, PostGisTestConfiguration.class, WiremockRepository.class})
+@Transactional
+@MockedUser
+public class GenericAnnotationServiceTests {
+
+    @Autowired
+    GenericAnnotationService genericAnnotationService;
+
+    @Autowired
+    BasicInstanceBuilder builder;
+
+    @Autowired
+    CommandService commandService;
+
+    @Autowired
+    TransactionService transactionService;
+
+    @Autowired
+    EntityManager entityManager;
+
+    @Test
+    void findUserAnnotationThatTouchLocation() throws ParseException {
+        String basedLocation = "POLYGON ((0 0, 0 5000, 10000 5000, 10000 0, 0 0))";
+        String addedLocation = "POLYGON ((0 5000, 10000 5000, 10000 10000, 0 10000, 0 5000))";
+
+        UserAnnotation annotation = builder.givenAUserAnnotation();
+        annotation.setLocation(new WKTReader().read(basedLocation));
+        UserAnnotation anotherAnnotationOutsideTheLocation = builder.givenAUserAnnotation();
+        anotherAnnotationOutsideTheLocation.setLocation(new WKTReader().read(
+            "POLYGON ((20000 50000, 300000 50000, 300000 100000, 20000 100000, 20000 50000))"));
+        anotherAnnotationOutsideTheLocation.setImage(annotation.getImage());
+
+        List<AnnotationDomain> results = genericAnnotationService.findAnnotationThatTouch(
+            addedLocation, List.of(annotation.getUserId()), annotation.getImage().getId(), "user_annotation"
+        );
+
+        assertThat(results).contains(annotation).doesNotContain(anotherAnnotationOutsideTheLocation);
+
+    }
+
+    @Test
+    void findReviewedAnnotationThatTouchLocation() throws ParseException {
+        String basedLocation = "POLYGON ((0 0, 0 5000, 10000 5000, 10000 0, 0 0))";
+        String addedLocation = "POLYGON ((0 5000, 10000 5000, 10000 10000, 0 10000, 0 5000))";
+
+        ReviewedAnnotation annotation = builder.givenAReviewedAnnotation();
+        annotation.setLocation(new WKTReader().read(basedLocation));
+        ReviewedAnnotation anotherAnnotationOutsideTheLocation = builder.givenAReviewedAnnotation();
+        anotherAnnotationOutsideTheLocation.setLocation(new WKTReader().read(
+            "POLYGON ((20000 50000, 300000 50000, 300000 100000, 20000 100000, 20000 50000))"));
+        anotherAnnotationOutsideTheLocation.setImage(annotation.getImage());
+
+        List<AnnotationDomain> results = genericAnnotationService.findAnnotationThatTouch(
+            addedLocation, List.of(annotation.getUserId()), annotation.getImage().getId(), "reviewed_annotation"
+        );
+
+        assertThat(results).contains(annotation).doesNotContain(anotherAnnotationOutsideTheLocation);
+
+    }
+
+    @Test
+    void findUserAnnotationWithTerms() {
+        UserAnnotation annotation = builder.givenAnAnnotationTerm().getUserAnnotation();
+        assertThat(genericAnnotationService.findUserAnnotationWithTerm(
+            List.of(annotation.getId()),
+            annotation.termsId()
+        ))
+            .contains(annotation);
+    }
+
+    @Test
+    void findReviewedAnnotationWithTerms() {
+        ReviewedAnnotation annotation = builder.givenAReviewedAnnotation();
+        annotation.getTerms().add(builder.givenATerm(annotation.getProject().getOntology()));
+        builder.persistAndReturn(annotation);
+
+        assertThat(genericAnnotationService.findReviewedAnnotationWithTerm(
+            List.of(annotation.getId()),
+            annotation.termsId()
+        ))
+            .contains(annotation);
+    }
+}

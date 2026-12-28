@@ -1,0 +1,376 @@
+---
+# Default values for cytomine.
+# This is a YAML-formatted file.
+# Declare variables to be passed into your templates.
+
+# secrets to declare:
+# - admin-iam-secret
+# - postgres-iam-secret
+#
+# kubectl -n <NAMESPACE> create secret generic <SECRET-NAME> --from-literal=password="$(pwgen 64 1)"
+
+#
+# Globals
+#
+
+global:
+  domainName:
+  affinity: {}
+  tolerations: {}
+readOnceStorageClass: ''
+readManyStorageClass:
+# Resource settings
+mongodbStorage: 1Gi
+postgresStorage: 3Gi
+
+# Email settings
+smtpHost: mail.smtp
+smtpPort: 587
+
+#
+# Gateway API - traffic management using Kubernetes Gateway API
+#
+gateway:
+  # Install Envoy Gateway controller as a sub-chart dependency.
+  # Set to false if a gateway controller is already managed externally (e.g. Cilium, shared Envoy Gateway).
+  installController: false
+  # Gateway class to use (e.g., cilium, envoy-gateway, nginx)
+  className: cilium
+  # Parent references for HTTPRoute. If set, the helm chart will NOT create a Gateway
+  # and will instead reference an externally managed Gateway.
+  # Example:
+  #   parentRefs:
+  #     - name: my-gateway
+  #       namespace: gateway-namespace
+  #       sectionName: https
+  parentRefs: []
+  # Annotations for the Gateway resource
+  annotations: {}
+  # Timeout settings for HTTPRoute
+  timeouts:
+    # Request timeout (e.g., "3600s" for 1 hour)
+    request: 3600s
+    # Connection idle timeout (Envoy Gateway only)
+    connectionIdle: 3600s
+    # Max connection duration (Envoy Gateway only)
+    maxConnectionDuration: 3600s
+  # CORS configuration (requires controller-specific policy support)
+  cors:
+    enabled: true
+    allowCredentials: true
+    allowMethods:
+      - GET
+      - POST
+      - PUT
+      - DELETE
+      - OPTIONS
+    allowHeaders:
+      - DNT
+      - Keep-Alive
+      - User-Agent
+      - X-Requested-With
+      - If-Modified-Since
+      - Cache-Control
+      - Content-Type
+      - Range
+      - Authorization
+      - dateFull
+      - content-type-full
+      - content-MD5
+
+images:
+  app_engine: cytomine/app-engine:latest
+  sam: cytomine/sam:latest
+  core: cytomine/core:latest
+  pims: cytomine/pims:latest
+  web_ui: cytomine/web-ui:latest
+  cbir: cytomine/cbir:latest
+  pims_import: cytomine/python-client:latest
+  repository: cytomine/repository:latest
+  authorization_api: cytomine/authorization-api:latest
+  tasks_runner_image: cytomine/app-engine-tasks-runner:latest
+
+  #
+  # External Images
+  #
+  envoy_proxy: envoyproxy/envoy:v1.33-latest
+  registry: registry:2.8.3
+  alpine: alpine:3.18
+  curl: curlimages/curl
+  eclipse_temurin: eclipse-temurin:8u462-b08-jdk-ubi9-minimal
+  postgis: postgis/postgis:15-3.5
+  postgresql: postgres:15
+  mongodb: mongo:5.0-focal
+  pims_cache: redis:7
+  redis: redis:7
+  meilisearch: getmeili/meilisearch:v1.43.0
+  iam: keycloak/keycloak:26.8
+  e2e_tests: cytomine/e2e-tests:latest
+  selenium: selenium/standalone-firefox
+  pullPolicy: Always
+  # array of image secrets names
+  imagePullSecretsNames:
+#
+# Services - these are the services deployed by this chart
+#
+
+# Postgresql - Main database.Stores most of data
+postgresql:
+  deploy: true
+  port: 5432
+  user: docker
+  database: docker
+  resources:
+    requests:
+      memory: 512Mi
+      cpu: 100m
+      ephemeral-storage: 1Gi
+    limits:
+      memory: 1024Mi
+      cpu: 400m
+      ephemeral-storage: 1Gi
+  storageClassName:
+
+# MongoDB - Secondary database.Stores activity data
+# To upgrade mongoDB:
+# Upgrade the helm multiple times, start from 5.0 probably, and go up, one by one, to the desired state.
+# You need to run all of them.
+# mongo:5.0-focal
+# mongo:6.0-focal
+# mongo:7
+# mongo:8.0
+# mongo:8.2
+# mongo:8.3
+# mongo:9 -> current max version.
+
+mongodb:
+  deploy: true
+  port: 27017
+  statusPort: 28017
+  username: mongoadmin
+  database: cytomine
+  resources:
+    requests:
+      memory: 512Mi
+      cpu: 100m
+      ephemeral-storage: 1Gi
+    limits:
+      memory: 1024Mi
+      cpu: 400m
+      ephemeral-storage: 1Gi
+  storageClassName:
+
+# Redis - Cache for fast image extractor
+pims_cache:
+  deploy: true
+  port: 6379
+  resources:
+    requests:
+      memory: 256Mi
+      cpu: 500m
+      ephemeral-storage: 32Mi
+    limits:
+      memory: 512Mi
+      cpu: 1000m
+      ephemeral-storage: 1Gi
+
+redis:
+  port: 6379
+  storage:
+    size: 1Gi
+    storageClassName:
+
+# Core - Main Cytomine Server
+core:
+  deploy: true
+  port: 8080
+  server_id: 69308206-ed7c-454b-90b3-5639377ccd2f
+  # Comma-separated suffixes identifying external (LS-AAI) users whose project
+  # memberships are provisioned from IAM, e.g. "@lifescience-ri.eu".
+  # Empty by default: no user is considered external unless a deployment sets it.
+  external_username_suffixes: ''
+  resources:
+    requests:
+      memory: 2Gi
+      cpu: 1000m
+      ephemeral-storage: 1Gi
+    limits:
+      memory: 4Gi
+      cpu: 2000m
+      ephemeral-storage: 1Gi
+
+# Pims - Main Image Server
+pims:
+  deploy: true
+  port: 5000
+  # Max matching docs per query for the MeiliSearch index it configures on import;
+  # counts clamp above it, >20000 slows searches.
+  maxTotalHits: 20000
+  resources:
+    requests:
+      memory: 4Gi
+      cpu: 1000m
+      ephemeral-storage: 1Gi
+    limits:
+      memory: 16Gi
+      cpu: 2000m
+      ephemeral-storage: 1Gi
+  imageStorage:
+    size: 3Gi
+    storageClassName:
+  tempImageStorage:
+    size: 1Gi
+    storageClassName:
+
+  # Volume block for the path of the images to import.
+  # Should be in the form:
+  # datasetImportStorage:
+  #   hostPath:
+  #     path: /data/dataset
+  #     type: DirectoryOrCreate
+  datasetImportStorage:
+
+# Web-ui - Cytomine GUI interface
+web_ui:
+  deploy: true
+  port: 9090
+  resources:
+    requests:
+      memory: 256Mi
+      cpu: 100m
+      ephemeral-storage: 32Mi
+    limits:
+      memory: 256Mi
+      cpu: 200m
+      ephemeral-storage: 1Gi
+  replicas: 1
+
+iam:
+  port: 8080
+  # expects a .clientId key in the secret
+  lsaaiClientIdSecretName:
+  # expects a .clientSecret key in the secret
+  lsaaiClientSecretSecretName:
+  # the URL of the LSAAI instance
+  lsaaiEndpoint:
+
+# Content-based image retrieval
+cbir:
+  port: 6000
+  storage:
+    size: 1Gi
+    storageClassName:
+  resources:
+    requests:
+      memory: 1Gi
+      cpu: 1000m
+      ephemeral-storage: 512Mi
+    limits:
+      memory: 2Gi
+      cpu: 4000m
+      ephemeral-storage: 1Gi
+
+app_engine:
+  port: 8080
+  storage:
+    size: 5Gi
+    storageClassName:
+  tasks_namespace:
+  scheduler:
+    # Time a task run may wait to be placed on a node (ISO-8601 duration) before it is marked as FAILED
+    queueTimeout: PT5M
+    # Time a task run placed on a node may take to start (ISO-8601 duration) before it is marked as FAILED
+    startTimeout: PT30M
+    # How often task runs waiting to start are checked against startTimeout (ISO-8601 duration)
+    timeoutCheckInterval: PT1M
+  registry:
+    port: 5000
+    # Service type: NodePort exposes on node, ClusterIP for internal only
+    serviceType: NodePort
+    nodePort: 32000
+    # URL used by the container runtime to pull task images
+    # This must be reachable from the node's container runtime (containerd/docker)
+    # Examples: "localhost:32000" for NodePort, or external registry URL
+    advertisedUrl:
+    storage:
+      size: 5Gi
+      storageClassName:
+
+sam:
+  port: 8000
+
+# MeiliSearch - Full-text search engine
+meilisearch:
+  deploy: true
+  port: 7700
+  storage: 1Gi
+  storageClassName:
+  resources:
+    requests:
+      memory: 256Mi
+      cpu: 1000m
+      ephemeral-storage: 320Mi
+    limits:
+      memory: 1Gi
+      cpu: 1000m
+      ephemeral-storage: 1Gi
+
+# Repository - Storage and artifact repository microservice
+repository:
+  port: 8081
+  resources:
+    requests:
+      memory: 512Mi
+      cpu: 500m
+      ephemeral-storage: 256Mi
+    limits:
+      memory: 1Gi
+      cpu: 1000m
+      ephemeral-storage: 512Mi
+
+# Authorization API - Permissions microservice
+authorization_api:
+  port: 8083
+  resources:
+    requests:
+      memory: 512Mi
+      cpu: 500m
+      ephemeral-storage: 256Mi
+    limits:
+      memory: 1Gi
+      cpu: 1000m
+      ephemeral-storage: 512Mi
+  cytomine_permissions.yaml:
+
+#
+# Kubernetes things
+#
+
+serviceAccount:
+  # Specifies whether a service account should be created
+  create: true
+  # Annotations to add to the service account
+  annotations: {}
+  # The name of the service account to use.
+  # If not set and create is true, a name is generated using the fullname
+  # template
+  name: ''
+
+containerSecurity:
+  allowPrivilegeEscalation: false  # do not allow the container to switch to a user with more permissions
+  privileged: false  # the container is not privileged (usually the default)
+  readOnlyRootFilesystem: true  # the container does not write to the root filesystem
+  userID: 20000
+  groupID: 20000
+  fsgroupID: 20000
+# Fix volumes permissions
+# will be removed soon, do not use for newly created environments
+fixVolumesPermissions: false
+
+# Test configuration
+test:
+  # Override ingress IP for e2e tests (used when lookup doesn't work)
+  ingressIP:
+  # Number of e2e tests (used for SE_DRAIN_AFTER_SESSION_COUNT)
+  # This is automatically set by CI from counting @Test annotations
+  e2eTestCount: 35

@@ -1,0 +1,231 @@
+package be.cytomine.controller.ontology;
+
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.cytomine.common.PostGisTestConfiguration;
+import org.cytomine.common.repository.http.TermRelationHttpContract;
+import org.cytomine.common.repository.model.command.Commands;
+import org.cytomine.common.repository.model.command.payload.response.HttpCommandResponse;
+import org.cytomine.common.repository.model.command.payload.response.TermRelationResponse;
+import org.cytomine.common.repository.model.termrelation.payload.CreateTermRelation;
+import org.cytomine.common.repository.model.termrelation.payload.UpdateTermRelation;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.security.test.context.support.WithMockUser;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.annotation.Transactional;
+
+import be.cytomine.BasicInstanceBuilder;
+import be.cytomine.CytomineCoreApplication;
+import be.cytomine.config.MongoTestConfiguration;
+import be.cytomine.config.WiremockRepository;
+import be.cytomine.domain.ontology.RelationTerm;
+import be.cytomine.service.CurrentUserService;
+import be.cytomine.utils.JsonObject;
+
+import static be.cytomine.authorization.AbstractAuthorizationTest.SUPERADMIN;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@SpringBootTest(classes = CytomineCoreApplication.class)
+@AutoConfigureMockMvc
+@WithMockUser(username = SUPERADMIN)
+@Import({MongoTestConfiguration.class, PostGisTestConfiguration.class, WiremockRepository.class})
+public class RelationTermResourceTests {
+
+    @Autowired
+    private BasicInstanceBuilder builder;
+
+    @Autowired
+    private MockMvc restRelationTermControllerMockMvc;
+
+    @Autowired
+    private ObjectMapper objectMapper;
+
+    @MockitoBean
+    private TermRelationHttpContract termRelationHttpContract;
+
+    @Autowired
+    private CurrentUserService currentUserService;
+
+    private TermRelationResponse buildResponse(RelationTerm relationTerm) {
+        return new TermRelationResponse(
+            relationTerm.getId(), relationTerm.getTerm1().getId(),
+            relationTerm.getTerm2().getId(), relationTerm.getRelation().getId(),
+            Optional.empty(),
+            Optional.empty(),
+            LocalDateTime.ofInstant(relationTerm.getCreated().toInstant(), ZoneId.systemDefault())
+                .truncatedTo(ChronoUnit.SECONDS),
+            relationTerm.getRelation().getName()
+        );
+    }
+
+    @Test
+    @Transactional
+    public void getATermRelation() throws Exception {
+        RelationTerm relationTerm = builder.givenARelationTerm();
+        TermRelationResponse expected = buildResponse(relationTerm);
+        when(termRelationHttpContract.findTermRelationByID(eq(relationTerm.getId())))
+            .thenReturn(Optional.of(expected));
+
+        String body =
+            restRelationTermControllerMockMvc.perform(get("/api/relation/term/{id}.json", relationTerm.getId()))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        assertEquals(expected, objectMapper.readValue(body, TermRelationResponse.class));
+    }
+
+    @Test
+    @Transactional
+    public void getATermRelationNotFoundReturns404() throws Exception {
+        when(termRelationHttpContract.findTermRelationByID(eq(999L))).thenReturn(Optional.empty());
+
+        restRelationTermControllerMockMvc.perform(get("/api/relation/term/{id}.json", 999L))
+            .andExpect(status().isNotFound());
+    }
+
+    @Test
+    @Transactional
+    public void addTermRelation() throws Exception {
+        RelationTerm relationTerm = builder.givenARelationTerm();
+        UUID commandId = UUID.randomUUID();
+        CreateTermRelation createTermRelation = new CreateTermRelation(
+            relationTerm.getTerm1().getId(),
+            relationTerm.getTerm2().getId(), RelationTerm.PARENT
+        );
+        HttpCommandResponse expected = new HttpCommandResponse(
+            true, buildResponse(relationTerm),
+            commandId, Commands.CREATE_TERM_RELATION, Set.of()
+        );
+        when(termRelationHttpContract.create(eq(createTermRelation))).thenReturn(Optional.of(expected));
+
+        String body = restRelationTermControllerMockMvc.perform(
+                post("/api/relation/term.json").contentType(MediaType.APPLICATION_JSON)
+                    .content(JsonObject.of(
+                        "term1", relationTerm.getTerm1().getId(), "term2",
+                        relationTerm.getTerm2().getId()
+                    ).toJsonString()))
+            .andExpect(status().isOk())
+            .andReturn().getResponse().getContentAsString();
+
+        assertEquals(expected, objectMapper.readValue(body, HttpCommandResponse.class));
+    }
+
+    @Test
+    @Transactional
+    public void addTermRelationWithNoWriteAccessReturnsEmpty() throws Exception {
+        RelationTerm relationTerm = builder.givenARelationTerm();
+        CreateTermRelation createTermRelation = new CreateTermRelation(
+            relationTerm.getTerm1().getId(),
+            relationTerm.getTerm2().getId(), RelationTerm.PARENT
+        );
+        when(termRelationHttpContract.create(eq(createTermRelation))).thenReturn(Optional.empty());
+
+        String body = restRelationTermControllerMockMvc.perform(
+                post("/api/relation/term.json").contentType(MediaType.APPLICATION_JSON)
+                    .content(JsonObject.of(
+                        "term1", relationTerm.getTerm1().getId(), "term2",
+                        relationTerm.getTerm2().getId()
+                    ).toJsonString()))
+            .andExpect(status().isOk())
+            .andReturn().getResponse().getContentAsString();
+
+        assertNull(objectMapper.readValue(body, HttpCommandResponse.class));
+    }
+
+    @Test
+    @Transactional
+    public void editTermRelation() throws Exception {
+        RelationTerm relationTerm = builder.givenARelationTerm();
+        UUID commandId = UUID.randomUUID();
+        UpdateTermRelation updateTermRelation = new UpdateTermRelation(
+            Optional.of(relationTerm.getTerm1().getId()),
+            Optional.of(relationTerm.getTerm2().getId()), Optional.empty()
+        );
+        HttpCommandResponse expected = new HttpCommandResponse(
+            true, buildResponse(relationTerm),
+            commandId, Commands.UPDATE_TERM_RELATION, Set.of()
+        );
+        when(termRelationHttpContract.update(eq(relationTerm.getId()), eq(updateTermRelation)))
+            .thenReturn(Optional.of(expected));
+
+        String body = restRelationTermControllerMockMvc.perform(
+                put("/api/relation/term/{id}.json", relationTerm.getId()).contentType(MediaType.APPLICATION_JSON)
+                    .content(JsonObject.of(
+                        "term1Id", relationTerm.getTerm1().getId(), "term2Id",
+                        relationTerm.getTerm2().getId()
+                    ).toJsonString()))
+            .andExpect(status().isOk())
+            .andReturn().getResponse().getContentAsString();
+
+        assertEquals(expected, objectMapper.readValue(body, HttpCommandResponse.class));
+    }
+
+    @Test
+    @Transactional
+    public void editTermRelationWithNoWriteAccessReturnsNotFound() throws Exception {
+        RelationTerm relationTerm = builder.givenARelationTerm();
+        UpdateTermRelation updateTermRelation = new UpdateTermRelation(
+            Optional.of(relationTerm.getTerm1().getId()),
+            Optional.of(relationTerm.getTerm2().getId()), Optional.empty()
+        );
+        when(termRelationHttpContract.update(eq(relationTerm.getId()), eq(updateTermRelation)))
+            .thenReturn(Optional.empty());
+
+        restRelationTermControllerMockMvc.perform(
+                put("/api/relation/term/{id}.json", relationTerm.getId()).contentType(MediaType.APPLICATION_JSON)
+                    .content(JsonObject.of(
+                        "term1Id", relationTerm.getTerm1().getId(), "term2Id",
+                        relationTerm.getTerm2().getId()
+                    ).toJsonString()))
+            .andExpect(status().isNotFound());
+    }
+
+    @Test
+    @Transactional
+    public void deleteTermRelation() throws Exception {
+        RelationTerm relationTerm = builder.givenARelationTerm();
+        UUID commandId = UUID.randomUUID();
+        HttpCommandResponse expected = new HttpCommandResponse(
+            true, buildResponse(relationTerm),
+            commandId, Commands.DELETE_TERM_RELATION, Set.of()
+        );
+        when(termRelationHttpContract.delete(eq(relationTerm.getId()))).thenReturn(Optional.of(expected));
+
+        String body =
+            restRelationTermControllerMockMvc.perform(delete("/api/relation/term/{id}.json", relationTerm.getId()))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        assertEquals(expected, objectMapper.readValue(body, HttpCommandResponse.class));
+    }
+
+    @Test
+    @Transactional
+    public void deleteTermRelationWithNoDeleteAccessReturnsNotFound() throws Exception {
+        RelationTerm relationTerm = builder.givenARelationTerm();
+        when(termRelationHttpContract.delete(eq(relationTerm.getId()))).thenReturn(Optional.empty());
+
+        restRelationTermControllerMockMvc.perform(delete("/api/relation/term/{id}.json", relationTerm.getId()))
+            .andExpect(status().isNotFound());
+    }
+}

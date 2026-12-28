@@ -1,0 +1,2 @@
+include("app-engine", "common", "core", "e2e-tests", "registry-client", "repository",
+        "authorization-api")

@@ -1,0 +1,180 @@
+package be.cytomine.service.report;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import jakarta.transaction.Transactional;
+import org.cytomine.common.PostGisTestConfiguration;
+import org.cytomine.common.exceptions.ServerException;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.security.test.context.support.WithMockUser;
+
+import be.cytomine.CytomineCoreApplication;
+import be.cytomine.config.MongoTestConfiguration;
+import be.cytomine.config.WiremockRepository;
+import be.cytomine.service.utils.ReportFormatService;
+import be.cytomine.utils.JsonObject;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+@SpringBootTest(classes = CytomineCoreApplication.class)
+@AutoConfigureMockMvc
+@WithMockUser(authorities = "ROLE_SUPER_ADMIN", username = "superadmin")
+@Import({MongoTestConfiguration.class, PostGisTestConfiguration.class, WiremockRepository.class})
+@Transactional
+@ExtendWith(MockitoExtension.class)
+public class ReportServiceTests {
+
+    public static final List<ReportColumn> columns = List.of(
+        new ReportColumn("id", "ID", 0.05f)
+    );
+    ReportFormatService mockReportFormatService = mock(ReportFormatService.class);
+    PDFReportService mockPdfWriterService = mock(PDFReportService.class);
+    SpreadsheetReportService mockSpreadsheetWriterService = mock(SpreadsheetReportService.class);
+    ReportService reportService = new ReportService(
+        mockPdfWriterService,
+        mockSpreadsheetWriterService,
+        mockReportFormatService
+    );
+    List<JsonObject> jsonObjectData = new ArrayList<>();
+    List<Map<String, Object>> dataMap = List.of(
+        Map.of("id", "Hello"),
+        Map.of("id", "World")
+    );
+    Set<String> terms = new HashSet<>(Arrays.asList("term1", "term2"));
+    Set<String> users = new HashSet<>(Arrays.asList("user1", "user2"));
+    byte[] returnedReport = {1};
+
+    @Test
+    public void generateCsvReportWithConnectionHistory() throws ServerException {
+        when(mockSpreadsheetWriterService.writeSpreadsheet(any())).thenReturn(returnedReport);
+        byte[] generatedReport = reportService.generateConnectionHistoryReport(
+            "projectName",
+            "userName",
+            jsonObjectData
+        );
+        verify(mockReportFormatService, times(1))
+            .formatJsonObjectForReport(ReportService.CONNECTION_HISTORY_REPORT_COLUMNS, jsonObjectData);
+        verify(mockSpreadsheetWriterService, times(1)).writeSpreadsheet(any());
+        assertArrayEquals(returnedReport, generatedReport);
+    }
+
+    @Test
+    public void generateCsvReportWithImageConsultation() throws ServerException {
+        when(mockSpreadsheetWriterService.writeSpreadsheet(any())).thenReturn(returnedReport);
+        byte[] generatedReport = reportService.generateImageConsultationReport(
+            "projectName",
+            "userName",
+            jsonObjectData
+        );
+        verify(mockReportFormatService, times(1))
+            .formatJsonObjectForReport(ReportService.IMAGE_CONSULTATION_COLUMNS, jsonObjectData);
+        verify(mockSpreadsheetWriterService, times(1)).writeSpreadsheet(any());
+        assertArrayEquals(returnedReport, generatedReport);
+    }
+
+    @Test
+    public void generatePdfReportWithAnnotations() throws ServerException {
+        when(mockPdfWriterService.writePDF(any(), any(), any(), anyBoolean(), anyBoolean()))
+            .thenReturn(returnedReport);
+        byte[] generatedReport =
+            reportService.generateAnnotationsReport("projectName", terms, users, dataMap, "pdf");
+        verify(mockReportFormatService, times(1))
+            .formatAnnotationsForReport(ReportService.ANNOTATION_REPORT_COLUMNS, dataMap);
+        verify(mockPdfWriterService, times(1))
+            .writePDF(any(), any(), any(), anyBoolean(), anyBoolean());
+        assertArrayEquals(returnedReport, generatedReport);
+    }
+
+    @Test
+    public void generateCsvReportWithAnnotations() throws ServerException {
+        when(mockSpreadsheetWriterService.writeSpreadsheet(any()))
+            .thenReturn(returnedReport);
+        byte[] generatedReport =
+            reportService.generateAnnotationsReport("projectName", terms, users, dataMap, "csv");
+        verify(mockReportFormatService, times(1))
+            .formatAnnotationsForReport(ReportService.ANNOTATION_REPORT_COLUMNS, dataMap);
+        verify(mockSpreadsheetWriterService, times(1))
+            .writeSpreadsheet(any());
+        assertArrayEquals(returnedReport, generatedReport);
+    }
+
+    @Test
+    public void generateXlsReportWithAnnotations() throws ServerException {
+        when(mockSpreadsheetWriterService.writeSpreadsheetXLS(any()))
+            .thenReturn(returnedReport);
+        byte[] generatedReport =
+            reportService.generateAnnotationsReport("projectName", terms, users, dataMap, "xls");
+        verify(mockReportFormatService, times(1))
+            .formatAnnotationsForReport(ReportService.ANNOTATION_REPORT_COLUMNS, dataMap);
+        verify(mockSpreadsheetWriterService, times(1))
+            .writeSpreadsheetXLS(any());
+        assertArrayEquals(returnedReport, generatedReport);
+    }
+
+    @Test
+    public void generatePdfReportWithUsers() throws ServerException {
+        when(mockPdfWriterService.writePDF(any(), any(), any(), anyBoolean(), anyBoolean()))
+            .thenReturn(returnedReport);
+        byte[] generatedReport = reportService.generateUsersReport("projectName", dataMap, "pdf");
+        verify(mockReportFormatService, times(1))
+            .formatMapForReport(ReportService.USER_REPORT_COLUMNS, dataMap);
+        verify(mockPdfWriterService, times(1))
+            .writePDF(any(), any(), any(), anyBoolean(), anyBoolean());
+        assertArrayEquals(returnedReport, generatedReport);
+    }
+
+    @Test
+    public void generateCsvReportWithUsers() throws ServerException {
+        when(mockSpreadsheetWriterService.writeSpreadsheet(any()))
+            .thenReturn(returnedReport);
+        byte[] generatedReport = reportService.generateUsersReport("projectName", dataMap, "csv");
+        verify(mockReportFormatService, times(1))
+            .formatMapForReport(ReportService.USER_REPORT_COLUMNS, dataMap);
+        verify(mockSpreadsheetWriterService, times(1))
+            .writeSpreadsheet(any());
+        assertArrayEquals(returnedReport, generatedReport);
+    }
+
+    @Test
+    public void generateXlsReportWithUsers() throws ServerException {
+        when(mockSpreadsheetWriterService.writeSpreadsheetXLS(any()))
+            .thenReturn(returnedReport);
+        byte[] generatedReport = reportService.generateUsersReport("projectName", dataMap, "xls");
+        verify(mockReportFormatService, times(1))
+            .formatMapForReport(ReportService.USER_REPORT_COLUMNS, dataMap);
+        verify(mockSpreadsheetWriterService, times(1))
+            .writeSpreadsheetXLS(any());
+        assertArrayEquals(returnedReport, generatedReport);
+    }
+
+    @Test
+    public void invalidReportFormatReturnServerError() {
+        ServerException expectedError = new ServerException(
+            "Failed to generate report, invalid format. Format should be one of these types: 'pdf', 'csv' or 'xls'."
+        );
+        ServerException error = assertThrows(
+            ServerException.class, () -> {
+                reportService.generateReport("title", new Object[][] {}, columns, "invalidFormat");
+            }
+        );
+        assertEquals(expectedError.getMessage(), error.getMessage());
+    }
+}

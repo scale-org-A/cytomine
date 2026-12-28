@@ -1,0 +1,163 @@
+package be.cytomine.authorization.appengine;
+
+import java.util.Optional;
+import java.util.UUID;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.client.WireMock;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.security.acls.model.Permission;
+import org.springframework.security.test.context.support.WithMockUser;
+import org.springframework.transaction.annotation.Transactional;
+
+import be.cytomine.BasicInstanceBuilder;
+import be.cytomine.CytomineCoreApplication;
+import be.cytomine.authorization.CRDAuthorizationTest;
+import be.cytomine.config.WiremockRepository;
+import be.cytomine.domain.appengine.TaskRun;
+import be.cytomine.domain.project.EditingMode;
+import be.cytomine.service.appengine.TaskRunService;
+
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.configureFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.stubFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
+import static org.springframework.security.acls.domain.BasePermission.READ;
+
+@AutoConfigureMockMvc
+@SpringBootTest(classes = CytomineCoreApplication.class)
+@Transactional
+public class TaskRunAuthorizationTest extends CRDAuthorizationTest {
+
+    @Autowired
+    private BasicInstanceBuilder builder;
+    @Autowired
+    private TaskRunService taskRunService;
+
+    private static final WireMockServer wireMockServer = WiremockRepository.SERVER;
+
+    private TaskRun taskRun = null;
+
+    @BeforeEach
+    public void before() throws Exception {
+        if (taskRun == null) {
+            taskRun = builder.givenATaskRun();
+            initACL(taskRun.container());
+        }
+        taskRun.getProject().setMode(EditingMode.CLASSIC);
+    }
+
+    @Disabled("This test does not work, the returned entity is a 500, but expectOK() ignores that")
+    @WithMockUser(username = USER_ACL_ADMIN)
+    public void shouldAllowAdminToAddDomainInReadOnlyMode() {
+        taskRun.getProject().setMode(EditingMode.READ_ONLY);
+        expectOK(this::whenIAddDomain);
+    }
+
+    @Test
+    @WithMockUser(username = USER_ACL_READ)
+    public void userCannotAddInReadonlyMode() {
+        taskRun.getProject().setMode(EditingMode.READ_ONLY);
+        expectForbidden(this::whenIAddDomain);
+    }
+
+    @Override
+    public void whenIGetDomain() {
+        //TODO: taskRunService.get(taskRun.getId());
+    }
+
+    @Override
+    public void userWithoutPermissionGetDomain() {
+        //TODO: to remove when when_i_get_domain is implemented
+    }
+
+    @Override
+    protected void whenIDeleteDomain() {
+        //TODO: taskRunService.delete(taskRunToDelete, null, null, true);
+    }
+
+    @Override
+    public void userWithoutPermissionDeleteDomain() {
+        //TODO: to remove when when_i_delete_domain is implemented
+    }
+
+    @Override
+    public void guestDeleteDomain() {
+        //TODO: to remove when when_i_delete_domain is implemented
+    }
+
+    @Override
+    protected void whenIAddDomain() {
+        UUID taskId = taskRun.getTaskRunId();
+
+        String mockResponse = """
+            {
+              "task": {
+                "name": "string",
+                "namespace": "string",
+                "version": "string",
+                "description": "string",
+                "authors": [
+                  {
+                    "first_name": "string",
+                    "last_name": "string",
+                    "organization": "string",
+                    "email": "string",
+                    "is_contact": true
+                  }
+                ]
+              },
+              "id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+              "state": "created"
+            }""";
+
+        configureFor("localhost", wireMockServer.port());
+        stubFor(WireMock.post(urlEqualTo("/api/v1/tasks/" + taskId + "/runs"))
+            .willReturn(
+                aResponse().withBody(mockResponse)
+            )
+        );
+
+        ObjectMapper objectMapper = new ObjectMapper();
+        ObjectNode body = objectMapper.createObjectNode().put("image", taskRun.getImage().getId());
+
+        taskRunService.addTaskRun(taskRun.getProject().getId(), "/tasks/" + taskId + "/runs", body);
+    }
+
+    @Override
+    protected Optional<Permission> minimalPermissionForCreate() {
+        return Optional.of(READ);
+    }
+
+    @Override
+    protected Optional<Permission> minimalPermissionForDelete() {
+        return Optional.of(READ);
+    }
+
+    @Override
+    protected Optional<Permission> minimalPermissionForEdit() {
+        return Optional.of(READ);
+    }
+
+    @Override
+    protected Optional<String> minimalRoleForCreate() {
+        return Optional.of("ROLE_USER");
+    }
+
+    @Override
+    protected Optional<String> minimalRoleForDelete() {
+        return Optional.of("ROLE_USER");
+    }
+
+    @Override
+    protected Optional<String> minimalRoleForEdit() {
+        return Optional.of("ROLE_USER");
+    }
+}

@@ -1,0 +1,198 @@
+<template>
+<form @submit.prevent="save()">
+  <cytomine-modal :active="active" :title="title" @close="$emit('update:active', false)">
+    <!-- HACK: fake fields to prevent autofill -->
+    <input id="username" class="hidden" type="text">
+    <input id="password" class="hidden" type="password">
+
+    <b-field
+      :key="'username'"
+      :label="$t('username')"
+      horizontal
+      :type="{'is-danger': errors.has('username')}"
+      :message="errors.first('username')"
+    >
+      <b-input
+        v-model="internalUser['username']"
+        :name="'username'"
+        v-validate="'required'"
+        :type="'text'"
+        :disabled="internalUser.id"
+      />
+    </b-field>
+
+    <b-field
+      v-for="{field, validationRules} in editableFields"
+      :key="field"
+      :label="$t(field === 'password' && editionMode ? 'password-new' : field)"
+      horizontal
+      :type="{'is-danger': errors.has(field)}"
+      :message="errors.first(field)"
+    >
+      <b-input
+        v-model="internalUser[field]"
+        :name="field"
+        v-validate="validationRules"
+        :type="field === 'password' ? 'password': 'text'"
+        :password-reveal="field === 'password'"
+      />
+    </b-field>
+
+    <b-field :label="$t('role')" horizontal>
+      <b-select v-model="selectedRole">
+        <option v-for="(value, key) in roles" :value="key" :key="key">
+          {{$t(value.label)}}
+        </option>
+      </b-select>
+    </b-field>
+
+    <b-field horizontal v-if="isChangingRoleToAdmin()">
+      <b-checkbox v-model="adminConfirm">
+        {{$t('admin-warning')}}
+      </b-checkbox>
+    </b-field>
+
+    <b-field :label="$t('language')" horizontal>
+      <b-select v-model="internalUser['language']">
+        <option v-for="{value, name} in languages" :key="value" :value="value">
+          {{name}}
+        </option>
+      </b-select>
+    </b-field>
+
+    <b-field :label="$t('developer-mode')" horizontal>
+      <b-switch v-model="internalUser.isDeveloper" class="switch">
+        <template v-if="internalUser.isDeveloper">{{$t('yes')}}</template>
+        <template v-else>{{$t('no')}}</template>
+      </b-switch>
+    </b-field>
+
+    <template #footer>
+      <button class="button" type="button" @click="$emit('update:active', false)">
+        {{$t('button-cancel')}}
+      </button>
+      <button class="button is-link" :disabled="errors.any() || !isAdminConfirmed()">
+        {{$t('button-save')}}
+      </button>
+    </template>
+  </cytomine-modal>
+</form>
+</template>
+
+<script>
+import { User } from '@/api';
+import { rolesMapping } from '@/utils/role-utils';
+import { UserRole } from '@/constants/UserRole.js';
+import CytomineModal from '@/components/utils/CytomineModal.vue';
+
+const defaultRole = UserRole.GUEST;
+const defaultLanguage = { value: 'EN', name:'English' };
+
+export default {
+  name: 'user-modal',
+  props: {
+    active: Boolean,
+    user: Object
+  },
+  components: { CytomineModal },
+  $_veeValidate: { validator: 'new' },
+  data() {
+    return {
+      internalUser: {},
+      selectedRole: defaultRole,
+      displayErrors: false,
+      adminConfirm: false,
+      languages: [
+        { value: 'EN', name:'English' },
+        { value: 'FR', name:'Français' },
+        { value: 'ES', name:'Español' },
+        { value: 'NL', name:'Nederlands' }
+      ]
+    };
+  },
+  computed: {
+    roles() {
+      return rolesMapping;
+    },
+    editionMode() {
+      return Boolean(this.user);
+    },
+    title() {
+      return this.$t(this.editionMode ? 'update-user' : 'create-user');
+    },
+    editableFields() {
+      return [
+        { field: 'firstname', validationRules: 'required' },
+        { field: 'lastname', validationRules: 'required' },
+        { field: 'email', validationRules: 'required|email' },
+        { field: 'password', validationRules: this.editionMode ? 'min:8' : 'required|min:8' }
+      ];
+    },
+  },
+  watch: {
+    selectedRole() {
+      this.adminConfirm = !this.isChangingRoleToAdmin();
+    },
+    active(val) {
+      if (val) {
+        this.internalUser = this.user ? this.user.clone() : new User();
+        this.selectedRole = this.user ? this.user.role : defaultRole;
+        this.internalUser.language = this.user ? this.user.language : defaultLanguage.value;
+        this.displayErrors = false;
+        this.adminConfirm = false;
+      }
+    }
+  },
+  methods: {
+    isChangingRoleToAdmin() {
+      let currentRole = this.user ? this.user.role : defaultRole;
+      return this.isNotAdmin(currentRole) && !this.isNotAdmin(this.selectedRole);
+    },
+    isNotAdmin(role) {
+      return role !== UserRole.ADMIN && role !== UserRole.SUPER_ADMIN;
+    },
+    isAdminConfirmed() {
+      return this.adminConfirm || !this.isChangingRoleToAdmin();
+    },
+
+    async save() {
+      let result = await this.$validator.validateAll();
+      if (!result) {
+        return;
+      }
+
+      let labelTranslation = this.editionMode ? 'update' : 'creation';
+      this.internalUser.name = `${this.internalUser.firstname} ${this.internalUser.lastname}`;
+      this.internalUser.role = this.selectedRole;
+      try {
+        await this.internalUser.save();
+        if (!this.editionMode || this.selectedRole !== this.user.role) {
+          await this.internalUser.defineRole(this.selectedRole);
+          this.internalUser.role = this.selectedRole; // for correct rendering in list
+        }
+
+        this.internalUser.password = ''; // reinitialize password so that if modal reopened, field empty
+        this.$notify({ type: 'success', text: this.$t('notif-success-user-' + labelTranslation) });
+        this.$emit('update:active', false);
+        this.$emit(this.editionMode ? 'updateUser' : 'addUser', this.internalUser);
+      } catch (error) {
+        console.log(error);
+        let usernameNotReusable = !this.editionMode && error.response && error.response.status === 409;
+        let message = usernameNotReusable ? 'notif-error-user-username-not-reusable' : 'notif-error-user-' + labelTranslation;
+        this.$notify({ type: 'error', text: this.$t(message) });
+      }
+    },
+  },
+};
+</script>
+
+<style scoped>
+.hidden {
+  display: none;
+}
+
+:deep(.modal-card), :deep(.modal-card-body) {
+  width: 100vw;
+  max-width: 800px;
+}
+</style>

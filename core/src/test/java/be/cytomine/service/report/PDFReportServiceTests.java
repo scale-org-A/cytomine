@@ -1,0 +1,174 @@
+package be.cytomine.service.report;
+
+import java.io.IOException;
+
+import jakarta.transaction.Transactional;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.cytomine.common.PostGisTestConfiguration;
+import org.cytomine.common.exceptions.ServerException;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.security.test.context.support.WithMockUser;
+
+import be.cytomine.CytomineCoreApplication;
+import be.cytomine.config.MongoTestConfiguration;
+import be.cytomine.config.WiremockRepository;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+@SpringBootTest(classes = CytomineCoreApplication.class)
+@AutoConfigureMockMvc
+@WithMockUser(authorities = "ROLE_SUPER_ADMIN", username = "superadmin")
+@Import({MongoTestConfiguration.class, PostGisTestConfiguration.class, WiremockRepository.class})
+@Transactional
+public class PDFReportServiceTests {
+
+    @Autowired
+    PDFReportService pdfReportService;
+    Object[][] validData = {
+        {
+            "ID",
+            "Area (microns²)",
+            "Perimeter (mm)",
+            "X",
+            "Y",
+            "Image Filename",
+            "View annotation picture",
+            "View annotation on image"
+        },
+        {'2', (float) 23298.5267702416, 0.614768015861511, 736, true, (long) 6836067, "https://...", "https://..."},
+    };
+    Object[][] diffSizeOfRowsData = {
+        {"ID", "Area (microns²)", "Perimeter (mm)"},
+        {'2', (float) 23298.5267702416, 0.614768015861511, 736, true}
+    };
+    Object[][] emptyData = {{}};
+
+    float[] customColumnWidth = {
+        (float) 0.1,
+        (float) 0.1,
+        (float) 0.1,
+        (float) 0.1,
+        (float) 0.1,
+        (float) 0.2,
+        (float) 0.15,
+        (float) 0.15
+    };
+    float[] invalidCustomColumnWidthSum = {
+        (float) 0.1,
+        (float) 0.1,
+        (float) 0.1,
+        (float) 0.1,
+        (float) 0.1,
+        (float) 0.2,
+        (float) 0.2,
+        (float) 0.2
+    };
+    float[] invalidSizeCustomColumnWidth = {
+        (float) 0.1,
+        (float) 0.1,
+        (float) 0.1,
+        (float) 0.3,
+        (float) 0.2,
+        (float) 0.2
+    };
+
+    @Test
+    public void generatePdfWithValidDataWorks() throws IOException {
+        testData(validData, "title", null, true, true);
+    }
+
+    @Test
+    public void generatePdfWithEmptyDataFails() throws IOException {
+        testData(emptyData, "title", null, true, true);
+    }
+
+    @Test
+    public void generatePdfWithNullDataFails() {
+        ServerException expectedError = new ServerException(
+            "Cannot generate pdf report with null data, expected type: Object[][]."
+        );
+        ServerException error = assertThrows(
+            ServerException.class, () -> {
+                testData(null, "title", null, true, true);
+            }
+        );
+        assertEquals(expectedError.getMessage(), error.getMessage());
+    }
+
+    @Test
+    public void generatePdfWithNullTitleFails() {
+        ServerException expectedError = new ServerException(
+            "Cannot generate pdf report with null title, expected type: String."
+        );
+        ServerException error = assertThrows(
+            ServerException.class, () -> {
+                testData(validData, null, null, true, true);
+            }
+        );
+        assertEquals(expectedError.getMessage(), error.getMessage());
+    }
+
+    @Test
+    public void generatePdfWithoutPaginationWorks() throws IOException {
+        testData(validData, "title", null, false, true);
+    }
+
+    @Test
+    public void generatePdfWithCustomColumnWidthWorks() throws IOException {
+        testData(validData, "title", customColumnWidth, false, true);
+    }
+
+    @Test
+    public void shouldFailWhenCustomColumnWidthSumDiffersFrom1() {
+        ServerException expectedError = new ServerException(
+            "The sum of a percent array should be equal to 1, actual: 1.10"
+        );
+        ServerException error = assertThrows(
+            ServerException.class,
+            () -> testData(validData, "title", invalidCustomColumnWidthSum, true, true)
+        );
+        assertEquals(expectedError.getMessage(), error.getMessage());
+    }
+
+    @Test
+    public void customColumnWidthWithDifferentSizeThanDataFails() {
+        ServerException expectedError = new ServerException(
+            "Column width length should be the same than your data rows length");
+        ServerException error = assertThrows(
+            ServerException.class,
+            () -> testData(validData, "title", invalidSizeCustomColumnWidth, true, true)
+        );
+        assertEquals(expectedError.getMessage(), error.getMessage());
+    }
+
+    @Test
+    public void generatePdfWithDifferentSizeOfRowsFails() throws ServerException {
+        ServerException expectedError = new ServerException("All data rows should have the same number of cells");
+        ServerException error = assertThrows(
+            ServerException.class,
+            () -> testData(diffSizeOfRowsData, "title", null, true, true)
+        );
+        assertEquals(expectedError.getMessage(), error.getMessage());
+    }
+
+    @Test
+    public void generatePdfWithoutHeaderWorks() throws ServerException, IOException {
+        testData(validData, "title", null, true, false);
+    }
+
+    private void testData(
+        Object[][] dataArray,
+        String title,
+        float[] customColumnWidth,
+        boolean hasPagination,
+        boolean hasHeader
+    ) throws ServerException, IOException {
+        byte[] pdfByteArray = pdfReportService.writePDF(dataArray, title, customColumnWidth, hasPagination, hasHeader);
+        PDDocument.load(pdfByteArray);
+    }
+}

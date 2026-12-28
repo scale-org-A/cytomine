@@ -1,0 +1,634 @@
+package be.cytomine.service.ontology;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.stream.Collectors;
+
+import jakarta.persistence.EntityManager;
+import jakarta.transaction.Transactional;
+import org.apache.commons.lang3.time.DateUtils;
+import org.assertj.core.api.AssertionsForClassTypes;
+import org.cytomine.common.PostGisTestConfiguration;
+import org.cytomine.common.exceptions.ObjectNotFoundException;
+import org.cytomine.common.exceptions.WrongArgumentException;
+import org.cytomine.common.repository.model.command.payload.response.UserResponse;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.Test;
+import org.locationtech.jts.io.ParseException;
+import org.locationtech.jts.io.WKTReader;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.security.test.context.support.WithMockUser;
+
+import be.cytomine.BasicInstanceBuilder;
+import be.cytomine.CytomineCoreApplication;
+import be.cytomine.TestUtils;
+import be.cytomine.config.MockedUser;
+import be.cytomine.config.MongoTestConfiguration;
+import be.cytomine.config.WiremockRepository;
+import be.cytomine.domain.image.SliceInstance;
+import be.cytomine.domain.meta.AttachedFile;
+import be.cytomine.domain.meta.Description;
+import be.cytomine.domain.meta.Property;
+import be.cytomine.domain.meta.TagDomainAssociation;
+import be.cytomine.domain.ontology.AnnotationTrack;
+import be.cytomine.domain.ontology.SharedAnnotation;
+import be.cytomine.domain.ontology.Term;
+import be.cytomine.domain.ontology.UserAnnotation;
+import be.cytomine.dto.annotation.AnnotationLight;
+import be.cytomine.dto.annotation.AnnotationResult;
+import be.cytomine.repository.ontology.UserAnnotationRepository;
+import be.cytomine.service.CommandService;
+import be.cytomine.service.UrlApi;
+import be.cytomine.utils.CommandResponse;
+import be.cytomine.utils.JsonObject;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+@SpringBootTest(classes = CytomineCoreApplication.class)
+@AutoConfigureMockMvc
+@WithMockUser(authorities = "ROLE_SUPER_ADMIN", username = "superadmin")
+@Import({MongoTestConfiguration.class, PostGisTestConfiguration.class, WiremockRepository.class})
+@Transactional
+@MockedUser
+public class UserAnnotationServiceTests {
+
+    static Map<String, String> POLYGONES = Map.of(
+        "a", "POLYGON ((1 1, 2 1, 2 2, 1 2, 1 1))",
+        "b", "POLYGON ((1 3, 2 3, 2 5, 1 5, 1 3))",
+        "c", "POLYGON ((3 1, 5 1,  5 3, 3 3, 3 1))",
+        "d", "POLYGON ((4 4,8 4, 8 7,4 7,4 4))",
+        "e", "POLYGON ((2 2, 3 2, 3 4, 2 4, 2 2))"
+        //e intersect a,b and c
+    );
+    @Autowired
+    UserAnnotationService userAnnotationService;
+    @Autowired
+    UserAnnotationRepository userAnnotationRepository;
+    @Autowired
+    BasicInstanceBuilder builder;
+    @Autowired
+    CommandService commandService;
+    @Autowired
+    EntityManager entityManager;
+    @Autowired
+    WiremockRepository wiremockRepository;
+    @Autowired
+    private UrlApi urlApi;
+
+    @Test
+    void getUserAnnotationWithSuccess() {
+        UserAnnotation userAnnotation = builder.givenAUserAnnotation();
+        assertThat(userAnnotation).isEqualTo(userAnnotationService.get(userAnnotation.getId()));
+    }
+
+    @Test
+    void getUnexistingUserAnnotationReturnNull() {
+        assertThat(userAnnotationService.get(0L)).isNull();
+    }
+
+    @Test
+    void findUnexistingUserAnnotationReturnEmpty() {
+        assertThat(userAnnotationService.find(0L)).isEmpty();
+    }
+
+    @Test
+    void findUserAnnotationWithSuccess() {
+        UserAnnotation userAnnotation = builder.givenAUserAnnotation();
+        assertThat(userAnnotationService.find(userAnnotation.getId()).isPresent());
+        assertThat(userAnnotation).isEqualTo(userAnnotationService.find(userAnnotation.getId()).get());
+    }
+
+    @Test
+    void listIncluded() throws ParseException {
+        SliceInstance sliceInstance = builder.givenASliceInstance();
+        UserResponse user1 = builder.givenAclUserNoAcl();
+        UserResponse user2 = builder.givenAdmin();
+
+        Term term1 = builder.givenATerm(sliceInstance.getProject().getOntology());
+        Term term2 = builder.givenATerm(sliceInstance.getProject().getOntology());
+
+        UserAnnotation a1 = builder.givenAUserAnnotation(sliceInstance, POLYGONES.get("a"), user1, term1);
+        UserAnnotation a2 = builder.givenAUserAnnotation(sliceInstance, POLYGONES.get("b"), user1, term2);
+        UserAnnotation a3 = builder.givenAUserAnnotation(sliceInstance, POLYGONES.get("c"), user2, term1);
+        UserAnnotation a4 = builder.givenAUserAnnotation(sliceInstance, POLYGONES.get("d"), user2, term2);
+
+        List<AnnotationResult> list;
+        List<Long> ids;
+
+        list = userAnnotationService.listIncluded(
+            sliceInstance.getImage(),
+            "POLYGON ((2 2, 3 2, 3 4, 2 4, 2 2))",
+            builder.getUserResponseEntity(user1.username()).id(),
+            null,
+            null,
+            null
+        );
+        ids = list.stream().map(x -> (Long) x.get("id")).collect(Collectors.toList());
+        assertThat(ids).contains(a1.getId());
+        assertThat(ids).contains(a2.getId());
+        assertThat(ids).doesNotContain(a3.getId());
+        assertThat(ids).doesNotContain(a4.getId());
+
+        list = userAnnotationService.listIncluded(
+            sliceInstance.getImage(),
+            "POLYGON ((2 2, 3 2, 3 4, 2 4, 2 2))",
+            builder.getUserResponseEntity(user2.username()).id(),
+            List.of(term1.getId(), term2.getId()),
+            null,
+            null
+        );
+        ids = list.stream().map(x -> (Long) x.get("id")).collect(Collectors.toList());
+        assertThat(ids).doesNotContain(a1.getId());
+        assertThat(ids).doesNotContain(a2.getId());
+        assertThat(ids).contains(a3.getId());
+        assertThat(ids).doesNotContain(a4.getId());
+
+        list = userAnnotationService.listIncluded(
+            sliceInstance.getImage(),
+            "POLYGON ((2 2, 3 2, 3 4, 2 4, 2 2))",
+            builder.getUserResponseEntity(user2.username()).id(),
+            List.of(term1.getId()),
+            null,
+            null
+        );
+        ids = list.stream().map(x -> (Long) x.get("id")).collect(Collectors.toList());
+        assertThat(ids).doesNotContain(a1.getId());
+        assertThat(ids).doesNotContain(a2.getId());
+        assertThat(ids).contains(a3.getId());
+        assertThat(ids).doesNotContain(a4.getId());
+
+        UserAnnotation a5 = builder.givenAUserAnnotation(
+            sliceInstance, "POLYGON ((2 2, 3 2, 3 4, 2 4, 2 2))",
+            builder.givenSuperAdmin(), term2
+        );
+
+        list = userAnnotationService.listIncluded(
+            sliceInstance.getImage(),
+            "POLYGON ((2 2, 3 2, 3 4, 2 4, 2 2))",
+            builder.getUserResponseEntity(user1.username()).id(),
+            List.of(term1.getId(), term2.getId()),
+            null,
+            null
+        );
+        ids = list.stream().map(x -> (Long) x.get("id")).collect(Collectors.toList());
+        assertThat(ids).contains(a1.getId());
+        assertThat(ids).contains(a2.getId());
+        assertThat(ids).doesNotContain(a3.getId());
+        assertThat(ids).doesNotContain(a4.getId());
+        assertThat(ids).doesNotContain(a5.getId());
+    }
+
+    @Test
+    void countByProject() {
+        UserAnnotation userAnnotation = builder.givenAUserAnnotation();
+        assertThat(userAnnotationService.countByProject(userAnnotation.getProject())).isEqualTo(1);
+        assertThat(userAnnotationService.countByProject(builder.givenAProject())).isEqualTo(0);
+    }
+
+    @Test
+    void countByProjectWithDate() {
+        UserAnnotation userAnnotation = builder.givenAUserAnnotation();
+
+        assertThat(userAnnotationService.countByProject(
+            userAnnotation.getProject(),
+            DateUtils.addDays(userAnnotation.getCreated(), -30),
+            DateUtils.addDays(userAnnotation.getCreated(), 30)
+        )).isEqualTo(1);
+
+        assertThat(userAnnotationService.countByProject(
+            userAnnotation.getProject(),
+            DateUtils.addDays(userAnnotation.getCreated(), -30),
+            DateUtils.addDays(userAnnotation.getCreated(), -15)
+        )).isEqualTo(0);
+
+        assertThat(userAnnotationService.countByProject(
+            userAnnotation.getProject(),
+            DateUtils.addDays(userAnnotation.getCreated(), 15),
+            DateUtils.addDays(userAnnotation.getCreated(), 30)
+        )).isEqualTo(0);
+    }
+
+    @Test
+    void listAllLights() {
+        UserAnnotation userAnnotation = builder.givenAUserAnnotation();
+
+        Optional<AnnotationLight> first = userAnnotationService.listLight()
+            .stream()
+            .filter(x -> x.getId().equals(userAnnotation.getId()))
+            .findFirst();
+
+        assertThat(first).isPresent();
+        assertThat(first.get().getContainer()).isEqualTo(userAnnotation.getProject().getId());
+    }
+
+    @Test
+    void addValidUserAnnotationWithSuccess() {
+        UserAnnotation userAnnotation = builder.givenANotPersistedUserAnnotation();
+        CommandResponse commandResponse = userAnnotationService.add(userAnnotation.toJsonObject(urlApi));
+
+        assertThat(commandResponse).isNotNull();
+        assertThat(commandResponse.getStatus()).isEqualTo(200);
+        assertThat(userAnnotationService.find(commandResponse.getObject().getId())).isPresent();
+        UserAnnotation created = userAnnotationService.find(commandResponse.getObject().getId()).get();
+
+        commandService.undo();
+
+        AssertionsForClassTypes.assertThat(userAnnotationService.find(commandResponse.getObject().getId())).isEmpty();
+
+        commandService.redo();
+
+        AssertionsForClassTypes.assertThat(userAnnotationService.find(commandResponse.getObject().getId())).isPresent();
+    }
+
+    @Test
+    void addValidGuestAnnotationWithSuccess() {
+        UserAnnotation userAnnotation = builder.givenANotPersistedGuestAnnotation();
+        CommandResponse commandResponse = userAnnotationService.add(userAnnotation.toJsonObject(urlApi));
+
+        assertThat(commandResponse).isNotNull();
+        assertThat(commandResponse.getStatus()).isEqualTo(200);
+        assertThat(userAnnotationService.find(commandResponse.getObject().getId())).isPresent();
+        UserAnnotation created = userAnnotationService.find(commandResponse.getObject().getId()).get();
+
+        commandService.undo();
+
+        AssertionsForClassTypes.assertThat(userAnnotationService.find(commandResponse.getObject().getId())).isEmpty();
+
+        commandService.redo();
+
+        AssertionsForClassTypes.assertThat(userAnnotationService.find(commandResponse.getObject().getId())).isPresent();
+    }
+
+    @Test
+    void addBigUserAnnotationWithMaxNumberOfPoints() throws ParseException {
+        UserAnnotation userAnnotation = builder.givenANotPersistedUserAnnotation();
+        userAnnotation.setLocation(
+            new WKTReader().read(TestUtils.getResourceFileAsString("dataset/very_big_annotation.txt"))
+        );
+
+        JsonObject jsonObject = userAnnotation.toJsonObject(urlApi);
+        jsonObject.put("maxPoint", 100);
+        CommandResponse commandResponse = userAnnotationService.add(jsonObject);
+        assertThat(commandResponse.getStatus()).isEqualTo(200);
+        UserAnnotation created = userAnnotationService.find(commandResponse.getObject().getId()).get();
+        assertThat(created.getLocation().getNumPoints()).isLessThanOrEqualTo(100);
+    }
+
+    @Test
+    void addTooSmallUserAnnotation() {
+        UserAnnotation userAnnotation = builder.givenANotPersistedUserAnnotation();
+        JsonObject jsonObject = userAnnotation.toJsonObject(urlApi);
+        jsonObject.put(
+            "location",
+            "POLYGON ((225.73582220103702 306.89723126347087, 225.73582220103702 307"
+                + ".93556995227914, "
+                + "226.08028300710947 307.93556995227914, 226.08028300710947 306.89723126347087, "
+                + "225.73582220103702 306.89723126347087))"
+        );
+        Assertions.assertThrows(WrongArgumentException.class, () -> userAnnotationService.add(jsonObject));
+    }
+
+    @Test
+    void addUserAnnotationMultiline() throws ParseException {
+        UserAnnotation userAnnotation = builder.givenANotPersistedUserAnnotation();
+        userAnnotation.setLocation(new WKTReader().read(
+            "LINESTRING( 181.05636403199998 324.87936288, 208.31216076799996 303.464094016)"
+        ));
+
+        JsonObject jsonObject = userAnnotation.toJsonObject(urlApi);
+        CommandResponse commandResponse = userAnnotationService.add(jsonObject);
+
+        assertThat(commandResponse.getStatus()).isEqualTo(200);
+        assertThat(((UserAnnotation) commandResponse.getObject()).getLocation().toText())
+            .isEqualTo("LINESTRING (181.05636403199998 324.87936288, 208.31216076799996 303.464094016)");
+        assertThat(((UserAnnotation) commandResponse.getObject()).getWktLocation())
+            .isEqualTo("LINESTRING (181.05636403199998 324.87936288, 208.31216076799996 303.464094016)");
+    }
+
+    @Test
+    void addUserAnnotationWithoutProject() {
+        UserAnnotation userAnnotation = builder.givenANotPersistedUserAnnotation();
+        JsonObject jsonObject = userAnnotation.toJsonObject(urlApi);
+        jsonObject.remove("project");
+        CommandResponse commandResponse = userAnnotationService.add(jsonObject);
+        assertThat(commandResponse.getStatus()).isEqualTo(200); // project is retrieve from image/slice
+    }
+
+    @Test
+    void addValidUserAnnotationWithTerms() {
+        UserAnnotation userAnnotation = builder.givenANotPersistedUserAnnotation();
+        Term term1 = builder.givenATerm(userAnnotation.getProject().getOntology());
+        Term term2 = builder.givenATerm(userAnnotation.getProject().getOntology());
+        wiremockRepository.stubTerm(term1);
+        wiremockRepository.stubTerm(term2);
+
+        JsonObject jsonObject = userAnnotation.toJsonObject(urlApi);
+        jsonObject.put("term", List.of(term1.getId(), term2.getId()));
+
+        CommandResponse commandResponse = userAnnotationService.add(jsonObject);
+
+        assertThat(commandResponse).isNotNull();
+        assertThat(commandResponse.getStatus()).isEqualTo(200);
+        assertThat(userAnnotationService.find(commandResponse.getObject().getId())).isPresent();
+        UserAnnotation created = userAnnotationService.find(commandResponse.getObject().getId()).get();
+        entityManager.refresh(created);
+        assertThat(created.getTerms()).hasSize(2);
+
+        commandService.undo();
+
+        AssertionsForClassTypes.assertThat(userAnnotationService.find(commandResponse.getObject().getId())).isEmpty();
+
+        commandService.redo();
+
+        AssertionsForClassTypes.assertThat(userAnnotationService.find(commandResponse.getObject().getId())).isPresent();
+        userAnnotation = userAnnotationService.find(commandResponse.getObject().getId()).get();
+        entityManager.refresh(userAnnotation);
+        assertThat(userAnnotation.terms()).hasSize(2);
+    }
+
+    @Test
+    void addUserAnnotationBadGeom() {
+        UserAnnotation userAnnotation = builder.givenANotPersistedUserAnnotation();
+        JsonObject jsonObject = userAnnotation.toJsonObject(urlApi);
+        jsonObject.put("location", "POINT(BAD GEOMETRY)");
+        Assertions.assertThrows(WrongArgumentException.class, () -> userAnnotationService.add(jsonObject));
+    }
+
+    @Test
+    void addUserAnnotationOutOfBounds() throws ParseException {
+        UserAnnotation userAnnotation = builder.givenANotPersistedUserAnnotation();
+        userAnnotation.setLocation(new WKTReader().read("POLYGON ((-1 -1,-1 "
+            + userAnnotation.getImage().getBaseImage().getHeight() + ","
+            + userAnnotation.getImage().getBaseImage().getWidth() + 5 + " "
+            + userAnnotation.getImage().getBaseImage().getHeight() + ","
+            + userAnnotation.getImage().getBaseImage().getWidth() + " 0,"
+            + "-1 -1))"));
+        JsonObject jsonObject = userAnnotation.toJsonObject(urlApi);
+
+        CommandResponse commandResponse = userAnnotationService.add(jsonObject);
+        assertThat(commandResponse.getStatus()).isEqualTo(200);
+
+        assertThat(((UserAnnotation) commandResponse.getObject()).getLocation().toText())
+            .isEqualTo("POLYGON ((0 "
+                + userAnnotation.getImage().getBaseImage().getHeight() + ", "
+                + userAnnotation.getImage().getBaseImage().getWidth() + " "
+                + userAnnotation.getImage().getBaseImage().getHeight() + ", "
+                + userAnnotation.getImage().getBaseImage().getWidth() + " 0, 0 0, 0 "
+                + userAnnotation.getImage().getBaseImage().getHeight() + "))"
+            );
+    }
+
+    @Test
+    void addUserAnnotationEmptyPolygon() {
+        UserAnnotation userAnnotation = builder.givenANotPersistedUserAnnotation();
+        JsonObject jsonObject = userAnnotation.toJsonObject(urlApi);
+        jsonObject.put("location", "POLYGON EMPTY");
+        Assertions.assertThrows(WrongArgumentException.class, () -> userAnnotationService.add(jsonObject));
+    }
+
+    @Test
+    void addUserAnnotationNullGeometry() {
+        UserAnnotation userAnnotation = builder.givenANotPersistedUserAnnotation();
+        JsonObject jsonObject = userAnnotation.toJsonObject(urlApi);
+        jsonObject.remove("location");
+        Assertions.assertThrows(WrongArgumentException.class, () -> userAnnotationService.add(jsonObject));
+    }
+
+    @Test
+    void addUserAnnotationSliceNotExists() {
+        UserAnnotation userAnnotation = builder.givenANotPersistedUserAnnotation();
+        JsonObject jsonObject = userAnnotation.toJsonObject(urlApi);
+        jsonObject.put("slice", -1);
+        Assertions.assertThrows(ObjectNotFoundException.class, () -> userAnnotationService.add(jsonObject));
+    }
+
+    @Test
+    void addUserAnnotationSliceNullRetrieveReferenceSlice() {
+        UserAnnotation userAnnotation = builder.givenANotPersistedUserAnnotation();
+
+        JsonObject jsonObject = userAnnotation.toJsonObject(urlApi);
+        jsonObject.put("slice", null);
+        CommandResponse commandResponse = userAnnotationService.add(jsonObject);
+
+        assertThat(commandResponse.getStatus()).isEqualTo(200); //referenceSlice is taken
+    }
+
+    @Test
+    void addUserAnnotationSliceNullAndImageNotExistsFail() {
+        UserAnnotation userAnnotation = builder.givenANotPersistedUserAnnotation();
+        JsonObject jsonObject = userAnnotation.toJsonObject(urlApi);
+        jsonObject.put("slice", null);
+        jsonObject.put("image", -1);
+        Assertions.assertThrows(ObjectNotFoundException.class, () -> userAnnotationService.add(jsonObject));
+    }
+
+    @Test
+    void editValidUserAnnotationWithSuccess() throws ParseException {
+        UserAnnotation userAnnotation = builder.givenANotPersistedUserAnnotation();
+        String oldLocation = "POLYGON ((1983 2168, 2107 2160, 2047 2074, 1983 2168))";
+        String newLocation = "POLYGON ((2107 2160, 2047 2074, 1983 2168, 2107 2160))";
+
+        userAnnotation.setLocation(new WKTReader().read(oldLocation));
+        builder.persistAndReturn(userAnnotation);
+        CommandResponse commandResponse = userAnnotationService.update(
+            userAnnotation,
+            userAnnotation.toJsonObject(urlApi).withChange("location", newLocation)
+        );
+
+        AssertionsForClassTypes.assertThat(commandResponse).isNotNull();
+        AssertionsForClassTypes.assertThat(commandResponse.getStatus()).isEqualTo(200);
+        AssertionsForClassTypes.assertThat(userAnnotationService.find(commandResponse.getObject().getId())).isPresent();
+        UserAnnotation edited = userAnnotationService.find(commandResponse.getObject().getId()).get();
+        AssertionsForClassTypes.assertThat(edited.getLocation().toText()).isEqualTo(newLocation);
+        AssertionsForClassTypes.assertThat(edited.getWktLocation()).isEqualTo(newLocation);
+
+        commandService.undo();
+
+        edited = userAnnotationService.find(commandResponse.getObject().getId()).get();
+        AssertionsForClassTypes.assertThat(edited.getWktLocation()).isEqualTo(oldLocation);
+
+        commandService.redo();
+
+        edited = userAnnotationService.find(commandResponse.getObject().getId()).get();
+        AssertionsForClassTypes.assertThat(edited.getWktLocation()).isEqualTo(newLocation);
+    }
+
+    @Test
+    void editUserAnnotationOutOfBounds() throws ParseException {
+        UserAnnotation userAnnotation = builder.givenAUserAnnotation();
+        userAnnotation.setLocation(new WKTReader().read("POLYGON((-1 -1, -1 "
+            + userAnnotation.getImage().getBaseImage().getHeight() + ","
+            + userAnnotation.getImage().getBaseImage().getWidth() + 5 + " "
+            + userAnnotation.getImage().getBaseImage().getHeight() + ","
+            + userAnnotation.getImage().getBaseImage().getWidth() + " 0, -1 -1))"));
+        JsonObject jsonObject = userAnnotation.toJsonObject(urlApi);
+        CommandResponse commandResponse = userAnnotationService.update(userAnnotation, jsonObject);
+        assertThat(commandResponse.getStatus()).isEqualTo(200);
+
+        assertThat(((UserAnnotation) commandResponse.getObject()).getLocation().toText())
+            .isEqualTo("POLYGON ((0 "
+                + userAnnotation.getImage().getBaseImage().getHeight() + ", "
+                + userAnnotation.getImage().getBaseImage().getWidth() + " "
+                + userAnnotation.getImage().getBaseImage().getHeight() + ", "
+                + userAnnotation.getImage().getBaseImage().getWidth() + " 0, 0 0, 0 "
+                + userAnnotation.getImage().getBaseImage().getHeight() + "))"
+            );
+    }
+
+    @Test
+    void editUserAnnotationEmptyPolygon() {
+        UserAnnotation userAnnotation = builder.givenAUserAnnotation();
+        JsonObject jsonObject = userAnnotation.toJsonObject(urlApi);
+        jsonObject.put("location", "POINT (BAD GEOMETRY)");
+        Assertions.assertThrows(WrongArgumentException.class, () -> userAnnotationService.add(jsonObject));
+    }
+
+    @Test
+    void deleteUserAnnotationWithSuccess() {
+        UserAnnotation userAnnotation = builder.givenAUserAnnotation();
+        CommandResponse commandResponse = userAnnotationService.delete(userAnnotation, null, null, true);
+
+        AssertionsForClassTypes.assertThat(commandResponse).isNotNull();
+        AssertionsForClassTypes.assertThat(commandResponse.getStatus()).isEqualTo(200);
+        AssertionsForClassTypes.assertThat(userAnnotationService.find(userAnnotation.getId()).isEmpty());
+
+        commandService.undo();
+
+        AssertionsForClassTypes.assertThat(userAnnotationService.find(userAnnotation.getId()).isPresent());
+
+        commandService.redo();
+
+        AssertionsForClassTypes.assertThat(userAnnotationService.find(userAnnotation.getId()).isEmpty());
+    }
+
+    @Test
+    void deleteUserAnnotationWithTerms() {
+        UserAnnotation userAnnotation = builder.givenANotPersistedUserAnnotation();
+
+        Term term1 = builder.givenATerm(userAnnotation.getProject().getOntology());
+        Term term2 = builder.givenATerm(userAnnotation.getProject().getOntology());
+        wiremockRepository.stubTerm(term1);
+        wiremockRepository.stubTerm(term2);
+
+        JsonObject jsonObject = userAnnotation.toJsonObject(urlApi);
+        jsonObject.put("term", List.of(term1.getId(), term2.getId()));
+
+        CommandResponse commandResponse = userAnnotationService.add(jsonObject);
+        userAnnotation = (UserAnnotation) commandResponse.getObject();
+
+        commandResponse = userAnnotationService.delete(userAnnotation, null, null, true);
+
+        AssertionsForClassTypes.assertThat(commandResponse).isNotNull();
+        AssertionsForClassTypes.assertThat(commandResponse.getStatus()).isEqualTo(200);
+        AssertionsForClassTypes.assertThat(userAnnotationService.find(userAnnotation.getId()).isEmpty());
+    }
+
+    @Test
+    void deleteUserAnnotationWithDependencies() {
+        UserAnnotation userAnnotation = builder.givenAUserAnnotation();
+        SharedAnnotation sharedAnnotation = builder.givenASharedAnnotation();
+        sharedAnnotation.setAnnotation(userAnnotation);
+        AnnotationTrack annotationTrack = builder.givenAnAnnotationTrack();
+        annotationTrack.setAnnotation(userAnnotation);
+
+        Property property = builder.givenAProperty(userAnnotation, "mustbedeleted", "value");
+        Description description = builder.givenADescription(userAnnotation);
+        TagDomainAssociation tagDomainAssociation = builder.givenATagAssociation(
+            builder.givenATag(),
+            userAnnotation
+        );
+        AttachedFile attachedFile = builder.givenAnAttachedFile(userAnnotation);
+        assertThat(entityManager.find(UserAnnotation.class, userAnnotation.getId())).isNotNull();
+        assertThat(entityManager.find(SharedAnnotation.class, sharedAnnotation.getId())).isNotNull();
+        assertThat(entityManager.find(AnnotationTrack.class, annotationTrack.getId())).isNotNull();
+        assertThat(entityManager.find(Property.class, property.getId())).isNotNull();
+        assertThat(entityManager.find(Description.class, description.getId())).isNotNull();
+        assertThat(entityManager.find(TagDomainAssociation.class, tagDomainAssociation.getId())).isNotNull();
+        assertThat(entityManager.find(AttachedFile.class, attachedFile.getId())).isNotNull();
+
+        CommandResponse commandResponse = userAnnotationService.delete(userAnnotation, null, null, true);
+
+        AssertionsForClassTypes.assertThat(commandResponse).isNotNull();
+        AssertionsForClassTypes.assertThat(commandResponse.getStatus()).isEqualTo(200);
+
+        assertThat(entityManager.find(UserAnnotation.class, userAnnotation.getId())).isNull();
+        assertThat(entityManager.find(SharedAnnotation.class, sharedAnnotation.getId())).isNull();
+        assertThat(entityManager.find(AnnotationTrack.class, annotationTrack.getId())).isNull();
+        assertThat(entityManager.find(Property.class, property.getId())).isNull();
+        assertThat(entityManager.find(Description.class, description.getId())).isNull();
+        assertThat(entityManager.find(TagDomainAssociation.class, tagDomainAssociation.getId())).isNull();
+        assertThat(entityManager.find(AttachedFile.class, attachedFile.getId())).isNull();
+    }
+
+    @Test
+    void doAnnotationCorrections() throws ParseException {
+        UserAnnotation based = builder.givenAUserAnnotation();
+        based.setLocation(
+            new WKTReader().read("POLYGON ((0 0, 0 5000, 10000 5000, 10000 0, 0 0))")
+        );
+        builder.persistAndReturn(based);
+
+        UserAnnotation anotherAnnotation = builder.givenAUserAnnotation();
+        anotherAnnotation.setLocation(
+            new WKTReader().read("POLYGON ((1 1, 1 5000, 10000 5000, 10000 1, 1 1))")
+        );
+        anotherAnnotation.setImage(based.getImage());
+        builder.persistAndReturn(anotherAnnotation);
+
+        userAnnotationService.doCorrectUserAnnotation(
+            List.of(based.getId(), anotherAnnotation.getId()),
+            "POLYGON ((0 5000, 10000 5000, 10000 10000, 0 10000, 0 5000))",
+            false
+        );
+
+        assertThat(userAnnotationRepository.findById(based.getId())).isPresent();
+        assertThat(userAnnotationRepository.findById(based.getId()).get().getLocation())
+            .isEqualTo(new WKTReader().read("POLYGON ((0 0, 0 10000, 10000 10000, 10000 0, 0 0))"));
+
+        assertThat(userAnnotationRepository.findById(anotherAnnotation.getId())).isEmpty();
+    }
+
+    @Test
+    void doAnnotationCorrectionsWithRemove() throws ParseException {
+        UserAnnotation based = builder.givenAUserAnnotation();
+        based.setLocation(
+            new WKTReader().read("POLYGON ((0 0, 0 10000, 10000 10000, 10000 0, 0 0))")
+        );
+        builder.persistAndReturn(based);
+
+        UserAnnotation anotherAnnotation = builder.givenAUserAnnotation();
+        anotherAnnotation.setLocation(
+            new WKTReader().read("POLYGON ((10000 10000, 10000 30000, 30000 30000, 30000 10000, 10000 10000))")
+        );
+        anotherAnnotation.setImage(based.getImage());
+        builder.persistAndReturn(anotherAnnotation);
+
+        userAnnotationService.doCorrectUserAnnotation(
+            List.of(based.getId(), anotherAnnotation.getId()),
+            "POLYGON ((0 5000, 2000 5000, 2000 2000, 0 2000, 0 5000))", true
+        );
+
+        assertThat(userAnnotationRepository.findById(based.getId())).isPresent();
+        assertThat(userAnnotationRepository.findById(based.getId()).get().getLocation()).isEqualTo(
+            new WKTReader().read(
+                "POLYGON ((0 0, 0 2000, 2000 2000, 2000 5000, 0 5000, 0 10000, 10000 10000, 10000"
+                    + " 0, 0 0))"));
+
+        assertThat(userAnnotationRepository.findById(anotherAnnotation.getId())).isPresent();
+        assertThat(userAnnotationRepository.findById(anotherAnnotation.getId())
+            .get()
+            .getLocation()).isEqualTo(new WKTReader().read(
+            "POLYGON ((10000 10000, 10000 16000, 16000 16000, 16000 10000, 10000 10000))"));
+    }
+
+    @Test
+    @Disabled
+    public void repeatAnnotation() {
+        // must be implemented
+    }
+}

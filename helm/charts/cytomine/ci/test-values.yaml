@@ -1,0 +1,30 @@
+---
+global:
+  domainName: cytomine.local
+
+postgresql:
+  storageClassName:
+pims:
+  imageStorage:
+    storageClassName:
+  tempImageStorage:
+    storageClassName:
+  datasetImportStorage:
+    persistentVolumeClaim:
+      claimName: test-dataset-pvc
+mongodb:
+  storageClassName:
+app_engine:
+  tasks_namespace:
+
+gateway:
+  className: envoy-gateway
+
+iam:
+  lsaaiClientIdSecretName:
+  lsaaiClientSecretSecretName:
+  lsaaiEndpoint:
+
+images:
+  imagePullSecretsNames:
+    - docker-image-pull-secrets

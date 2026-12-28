@@ -1,0 +1,228 @@
+package be.cytomine.service.utils;
+
+import jakarta.transaction.Transactional;
+import org.cytomine.common.PostGisTestConfiguration;
+import org.junit.jupiter.api.Test;
+import org.locationtech.jts.geom.Geometry;
+import org.locationtech.jts.geom.MultiPolygon;
+import org.locationtech.jts.geom.Polygon;
+import org.locationtech.jts.io.ParseException;
+import org.locationtech.jts.io.WKTReader;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.security.test.context.support.WithMockUser;
+
+import be.cytomine.BasicInstanceBuilder;
+import be.cytomine.CytomineCoreApplication;
+import be.cytomine.TestUtils;
+import be.cytomine.config.MongoTestConfiguration;
+import be.cytomine.config.WiremockRepository;
+import be.cytomine.domain.ontology.UserAnnotation;
+import be.cytomine.dto.annotation.SimplifiedAnnotation;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+@SpringBootTest(classes = CytomineCoreApplication.class)
+@AutoConfigureMockMvc
+@WithMockUser(authorities = "ROLE_SUPER_ADMIN", username = "superadmin")
+@Import({MongoTestConfiguration.class, PostGisTestConfiguration.class, WiremockRepository.class})
+@Transactional
+public class SimplifyGeometryServiceTests {
+
+    @Autowired
+    BasicInstanceBuilder builder;
+
+    @Autowired
+    SimplifyGeometryService simplifyGeometryService;
+
+    public static int getPointMultiplyByGeometriesOrInteriorRings(Geometry geometry, long numberOfPoints) {
+        int result = 0;
+        if (geometry instanceof MultiPolygon) {
+            for (int i = 0; i < geometry.getNumGeometries(); i++) {
+                Geometry geom = geometry.getGeometryN(i);
+                int nbInteriorRing = 1;
+                if (geom instanceof Polygon) {
+                    nbInteriorRing = ((Polygon) geom).getNumInteriorRing();
+                }
+                result += geom.getNumGeometries() * nbInteriorRing;
+            }
+        } else {
+            int nbInteriorRing = 1;
+            if (geometry instanceof Polygon) {
+                nbInteriorRing = ((Polygon) geometry).getNumInteriorRing();
+            }
+            result = geometry.getNumGeometries() * nbInteriorRing;
+        }
+        result = Math.max(1, result);
+
+        if (result > 10) {
+            result /= 2;
+        }
+        result = Math.min(10, result);
+
+        result *= numberOfPoints;
+        return result;
+    }
+
+    @Test
+    public void simplifyBigAnnotation() throws ParseException {
+
+        //create annotation
+        UserAnnotation annotation = builder.givenAUserAnnotation();
+
+        //add very big geometry
+        annotation.setLocation(new WKTReader().read(TestUtils.getResourceFileAsString("dataset/big_annotation.txt")));
+
+        assertThat(annotation.getLocation().getNumPoints()).isGreaterThanOrEqualTo(500);
+
+        long maxPoint;
+        long minPoint;
+
+        //simplify
+        maxPoint = 150;
+        minPoint = 100;
+
+        SimplifiedAnnotation result = simplifyGeometryService.simplifyPolygon(
+            annotation.getLocation(),
+            minPoint,
+            maxPoint
+        );
+
+        assertThat(result.getNewAnnotation()
+            .getNumPoints()).isLessThanOrEqualTo(getPointMultiplyByGeometriesOrInteriorRings(
+            annotation.getLocation(),
+            maxPoint
+        ));
+        assertThat(result.getNewAnnotation()
+            .getNumPoints()).isGreaterThanOrEqualTo(getPointMultiplyByGeometriesOrInteriorRings(
+            annotation.getLocation(),
+            minPoint
+        ));
+
+        maxPoint = 1000;
+        minPoint = 400;
+
+        result = simplifyGeometryService.simplifyPolygon(annotation.getLocation(), minPoint, maxPoint);
+
+        assertThat(result.getNewAnnotation()
+            .getNumPoints()).isLessThanOrEqualTo(getPointMultiplyByGeometriesOrInteriorRings(
+            annotation.getLocation(),
+            maxPoint
+        ));
+        assertThat(result.getNewAnnotation()
+            .getNumPoints()).isGreaterThanOrEqualTo(getPointMultiplyByGeometriesOrInteriorRings(
+            annotation.getLocation(),
+            minPoint
+        ));
+
+        maxPoint = 1000;
+        minPoint = 400;
+
+        result = simplifyGeometryService.simplifyPolygon(annotation.getLocation(), minPoint, maxPoint);
+
+        assertThat(result.getNewAnnotation()
+            .getNumPoints()).isLessThanOrEqualTo(getPointMultiplyByGeometriesOrInteriorRings(
+            annotation.getLocation(),
+            maxPoint
+        ));
+        assertThat(result.getNewAnnotation()
+            .getNumPoints()).isGreaterThanOrEqualTo(getPointMultiplyByGeometriesOrInteriorRings(
+            annotation.getLocation(),
+            minPoint
+        ));
+    }
+
+    @Test
+    public void simplifyVeryBigAnnotation() throws ParseException {
+
+        //create annotation
+        UserAnnotation annotation = builder.givenAUserAnnotation();
+
+        //add very big geometry
+        annotation.setLocation(
+            new WKTReader().read(TestUtils.getResourceFileAsString("dataset/very_big_annotation.txt"))
+        );
+
+        assertThat(annotation.getLocation().getNumPoints()).isGreaterThanOrEqualTo(500);
+
+        long maxPoint;
+        long minPoint;
+
+        //simplify
+        maxPoint = 50;
+        minPoint = 10;
+
+        SimplifiedAnnotation result = simplifyGeometryService.simplifyPolygon(
+            annotation.getLocation(),
+            minPoint,
+            maxPoint
+        );
+
+        assertThat(result.getNewAnnotation()
+            .getNumPoints()).isLessThanOrEqualTo(getPointMultiplyByGeometriesOrInteriorRings(
+            annotation.getLocation(),
+            maxPoint
+        ));
+        assertThat(result.getNewAnnotation()
+            .getNumPoints()).isGreaterThanOrEqualTo(getPointMultiplyByGeometriesOrInteriorRings(
+            annotation.getLocation(),
+            minPoint
+        ));
+    }
+
+    @Test
+    public void simplifyAnnotationWithEmptySpace() throws ParseException {
+
+        //create annotation
+        UserAnnotation annotation = builder.givenAUserAnnotation();
+
+        //add very big geometry
+        annotation.setLocation(new WKTReader().read(TestUtils.getResourceFileAsString(
+            "dataset/annotationbig_emptyspace.txt")));
+
+        assertThat(annotation.getLocation().getNumPoints()).isGreaterThanOrEqualTo(500);
+
+        long maxPoint;
+        long minPoint;
+
+        //simplify
+        maxPoint = 5000 * 10;
+        minPoint = 1000;
+
+        SimplifiedAnnotation result = simplifyGeometryService.simplifyPolygon(
+            annotation.getLocation(),
+            minPoint,
+            maxPoint
+        );
+
+        assertThat(result.getNewAnnotation()
+            .getNumPoints()).isLessThanOrEqualTo(getPointMultiplyByGeometriesOrInteriorRings(
+            annotation.getLocation(),
+            maxPoint
+        ));
+        assertThat(result.getNewAnnotation()
+            .getNumPoints()).isGreaterThanOrEqualTo(getPointMultiplyByGeometriesOrInteriorRings(
+            annotation.getLocation(),
+            minPoint
+        ));
+    }
+
+    @Test
+    public void simplifyAnnotationWithRate() throws ParseException {
+
+        Geometry expected = new WKTReader().read("POLYGON ((120 120, 140 199, 160 200, 180 199, 220 120, 120 120))")
+            .norm();
+        Double geometryCompression = 10.0;
+
+        String location = "POLYGON ((120 120, 121 121, 122 122, 220 120, 180 199, 160 200, 140 199, 120 120))";
+
+        SimplifiedAnnotation simplifiedAnnotation = simplifyGeometryService.simplifyPolygon(
+            location,
+            geometryCompression
+        );
+
+        assertThat(simplifiedAnnotation.getNewAnnotation().norm().toText()).isEqualTo(expected.toText());
+    }
+}

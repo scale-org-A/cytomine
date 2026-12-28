@@ -1,0 +1,8 @@
+cytomine:
+  url: http://cytomine.local
+  api-url: http://cytomine.local
+  admin:
+    username: admin
+    password:
+keycloak-client:
+  url: http://cytomine.local/iam

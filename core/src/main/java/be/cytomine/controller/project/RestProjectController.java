@@ -1,0 +1,185 @@
+package be.cytomine.controller.project;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.cytomine.common.exceptions.CytomineException;
+import org.cytomine.common.exceptions.ObjectNotFoundException;
+import org.cytomine.common.repository.http.OntologyHttpContract;
+import org.cytomine.common.repository.http.UserHttpContract;
+import org.cytomine.common.repository.model.command.payload.response.UserResponse;
+import org.cytomine.common.repository.model.ontology.payload.OntologyLight;
+import org.springframework.data.domain.Page;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
+
+import be.cytomine.controller.RestCytomineController;
+import be.cytomine.domain.command.CommandHistory;
+import be.cytomine.domain.project.Project;
+import be.cytomine.dto.project.ProjectFromSearchRequest;
+import be.cytomine.dto.project.ProjectFromSearchResponse;
+import be.cytomine.repository.project.ProjectRepository;
+import be.cytomine.service.CurrentUserService;
+import be.cytomine.service.appengine.TaskRunService;
+import be.cytomine.service.project.ProjectFromSearchService;
+import be.cytomine.service.project.ProjectService;
+import be.cytomine.service.search.ProjectSearchExtension;
+import be.cytomine.utils.JsonObject;
+
+@RestController
+@RequestMapping("/api")
+@Slf4j
+@RequiredArgsConstructor
+public class RestProjectController extends RestCytomineController {
+
+    private final ProjectService projectService;
+
+    private final ProjectRepository projectRepository;
+
+    private final CurrentUserService currentUserService;
+
+    private final OntologyHttpContract ontologyHttpContract;
+
+
+    private final TaskRunService taskRunService;
+
+    private final UserHttpContract userHttpContract;
+
+    private final ProjectFromSearchService projectFromSearchService;
+
+    @PostMapping("/project/from-search")
+    public ProjectFromSearchResponse addFromSearch(@RequestBody ProjectFromSearchRequest request) {
+        log.debug("REST request to create project from metadata search : " + request);
+        try {
+            return projectFromSearchService.createAndSchedule(request);
+        } catch (CytomineException e) {
+            log.error("add from search error:" + e.msg, e);
+            throw new ResponseStatusException(HttpStatus.valueOf(e.code), e.msg);
+        }
+    }
+
+    /**
+     * Get last action done on a specific project ex: "user x add a new annotation on image y",...
+     */
+    @GetMapping("/project/{id}/last/{max}.json")
+    public ResponseEntity<String> lastAction(
+        @PathVariable Long id,
+        @PathVariable Long max
+    ) {
+        log.debug("REST request to list last project actions");
+        Project project = projectRepository.findById(id)
+            .orElseThrow(() -> new ObjectNotFoundException("Project", id));
+        List<CommandHistory> commandHistories = projectService.lastAction(project, max.intValue());
+        return responseSuccess(commandHistories);
+    }
+
+    @GetMapping("/project/method/lastopened.json")
+    public ResponseEntity<String> listLastOpened(@RequestParam(required = false, defaultValue = "0") Long max) {
+        log.debug("REST request to list last opened");
+
+        return responseSuccess(projectService.listLastOpened(currentUserService.getCurrentUserOld(), max));
+    }
+
+    /**
+     * List all project available for this user, that use a ontology
+     */
+    @GetMapping("/ontology/{id}/project.json")
+    public ResponseEntity<String> listByOntology(@PathVariable Long id) {
+        log.debug("REST request to list project with ontology {}", id);
+        long ontologyId = ontologyHttpContract.getLight(id)
+            .map(OntologyLight::id)
+            .orElseThrow(() -> new ObjectNotFoundException("Ontology", id));
+        return responseSuccess(projectService.listByOntology(ontologyId));
+    }
+
+    /**
+     * List all project available for the current user, that can be used by a user
+     */
+    @GetMapping("/user/{id}/project.json")
+    public ResponseEntity<String> listByUser(
+        @PathVariable Long id,
+        @RequestParam(required = false, defaultValue = "0") Long max,
+        @RequestParam(required = false, defaultValue = "0") Long offset
+    ) {
+        log.debug("REST request to list project with user {}", id);
+        UserResponse user = userHttpContract.get(id)
+            .orElseThrow(() -> new ObjectNotFoundException("User", id));
+        Page<JsonObject> result = projectService.list(
+            user, new ProjectSearchExtension(), new ArrayList<>(), "created", "desc", max, offset
+        );
+        return responseSuccess(result);
+    }
+
+    /**
+     * List all project available for the current user
+     */
+    @GetMapping("/user/{id}/project/light.json")
+    public ResponseEntity<String> listLightByUser(
+        @PathVariable Long id,
+        @RequestParam(required = false, defaultValue = "false") Boolean creator,
+        @RequestParam(required = false, defaultValue = "false") Boolean admin,
+        @RequestParam(required = false, defaultValue = "false") Boolean user
+    ) {
+        log.debug("REST request to list project with user {}", id);
+        long requestedUserId = userHttpContract.get(id)
+            .orElseThrow(() -> new ObjectNotFoundException("User", id)).id();
+
+        if (creator) {
+            return responseSuccess(projectService.listByCreatorId(requestedUserId));
+        } else if (admin) {
+            return responseSuccess(projectService.listByAdminId(requestedUserId));
+        } else {
+            return responseSuccess(projectService.listByUserId(requestedUserId));
+        }
+    }
+
+    @GetMapping("/bounds/project.json")
+    public ResponseEntity<String> bounds(
+        @RequestParam(required = false, defaultValue = "false") Boolean withMembersCount
+    ) {
+        log.debug("REST request get bounds for projects");
+
+        return responseSuccess(JsonObject.toJsonString(projectService.computeBounds(withMembersCount)));
+    }
+
+    @GetMapping({"/commandhistory.json", "/project/{id}/commandhistory.json"})
+    public ResponseEntity<String> listCommandHistory(
+        @PathVariable(required = false) Long id,
+        @RequestParam(required = false) Long user,
+        @RequestParam(required = false) Long startDate,
+        @RequestParam(required = false) Long endDate,
+        @RequestParam(required = false, defaultValue = "false") Boolean fullData,
+        @RequestParam(required = false, defaultValue = "0") Long max,
+        @RequestParam(required = false, defaultValue = "0") Long offset
+    ) {
+        log.debug("REST request to list history with project {}", id);
+        List<Project> projects = new ArrayList<>();
+
+        if (id != null) {
+            projects.add(projectRepository.findById(id)
+                .orElseThrow(() -> new ObjectNotFoundException("Project", id)));
+        } else {
+            projects.addAll(projectService.listForCurrentUser());
+        }
+
+        return responseSuccess(JsonObject.toJsonString(
+            projectService.findCommandHistory(projects, user, max, offset, fullData, startDate, endDate))
+        );
+    }
+
+    @GetMapping("/project/{id}/task-runs")
+    public ResponseEntity<?> getTaskRuns(@PathVariable Long id) {
+        log.debug("Request to retrieve Task Runs for project {}", id);
+        return ResponseEntity.ok(taskRunService.getTaskRuns(id));
+    }
+}

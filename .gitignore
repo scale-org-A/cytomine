@@ -1,0 +1,31 @@
+# Java files
+.gradle
+build
+
+# JetBrains IDEs files
+.idea
+!.idea/codeStyles/Project.xml
+*.iml
+
+
+# VS Code files
+.vscode
+
+# Kubernetes configuration
+.kube
+
+# Env files
+.direnv
+.env
+
+# Cytomine data
+cache/
+data/
+**/out/
+**/.project
+**/.classpath
+**/.factorypath
+**/.settings
+**/bin
+**/.cache/**
+helm/charts/cytomine/charts/*.tgz

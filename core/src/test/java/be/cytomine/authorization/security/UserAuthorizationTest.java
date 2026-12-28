@@ -1,0 +1,203 @@
+package be.cytomine.authorization.security;
+
+import java.util.ArrayList;
+import java.util.UUID;
+
+import org.cytomine.common.repository.http.OntologyHttpContract;
+import org.cytomine.common.repository.model.command.payload.response.UserResponse;
+import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.security.test.context.support.WithMockUser;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.annotation.Transactional;
+
+import be.cytomine.BasicInstanceBuilder;
+import be.cytomine.CytomineCoreApplication;
+import be.cytomine.authorization.AbstractAuthorizationTest;
+import be.cytomine.domain.project.Project;
+import be.cytomine.domain.security.User;
+import be.cytomine.mapper.UserMapper;
+import be.cytomine.service.UrlApi;
+import be.cytomine.service.project.ProjectMemberService;
+import be.cytomine.service.search.UserSearchExtension;
+import be.cytomine.service.security.AccountService;
+import be.cytomine.service.security.UserService;
+import be.cytomine.utils.JsonObject;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.acls.domain.BasePermission.ADMINISTRATION;
+import static org.springframework.security.acls.domain.BasePermission.READ;
+
+@AutoConfigureMockMvc
+@SpringBootTest(classes = CytomineCoreApplication.class)
+@Transactional
+public class UserAuthorizationTest extends AbstractAuthorizationTest {
+
+    @Autowired
+    ProjectMemberService projectMemberService;
+    @Autowired
+    UserService userService;
+    @Autowired
+    UserMapper userMapper;
+    @Autowired
+    BasicInstanceBuilder builder;
+    @MockitoBean
+    private AccountService accountService;
+    @MockitoBean
+    private OntologyHttpContract ontologyHttpContract;
+    @Autowired
+    private UrlApi urlApi;
+
+    @Test
+    @WithMockUser(username = GUEST)
+    public void everyBodyCanReadUser() {
+        User userNoAcl = userRepository.findByUsernameLikeIgnoreCase(USER_NO_ACL).get();
+        assertThat(userService.findByPublicKey(userNoAcl.getPublicKey())).isPresent();
+        assertThat(userService.getAuthenticationRoles(userMapper.map(userNoAcl))).isNotNull();
+    }
+
+    @Test
+    @WithMockUser(username = GUEST)
+    public void everyBodyListUser() {
+        userService.list(new ArrayList<>(), "created", "desc", 0L, 0L);
+    }
+
+    @Test
+    @WithMockUser(username = GUEST)
+    public void everyBodyCannotListUserFromProject() {
+        expectForbidden(() -> userService.listUsersExtendedByProject(
+            builder.givenAProject(),
+            new UserSearchExtension(),
+            new ArrayList<>(),
+            "created",
+            "desc",
+            0L,
+            0L
+        ));
+        expectForbidden(() -> userService.listUsersByProject(
+            builder.givenAProject(),
+            new ArrayList<>(),
+            "created",
+            "desc",
+            0L,
+            0L
+        ));
+        expectForbidden(() -> userService.listAdmins(builder.givenAProject()));
+        expectForbidden(() -> userService.listUsers(builder.givenAProject()));
+    }
+
+    @Test
+    @WithMockUser(username = USER_ACL_READ)
+    public void userProjectCanListUserFromProject() {
+        Project project = builder.givenAProject();
+        builder.addUserToProject(project, USER_ACL_READ);
+        expectOK(() -> userService.listUsersExtendedByProject(
+            project,
+            new UserSearchExtension(),
+            new ArrayList<>(),
+            "created",
+            "desc",
+            0L,
+            0L
+        ));
+        expectOK(() -> userService.listAdmins(project));
+        expectOK(() -> userService.listUsers(project));
+    }
+
+    // TODO IAM
+    @Disabled
+    @Test
+    @WithMockUser(username = USER_NO_ACL)
+    public void userCanAddUser() {
+        User user = new User();
+        user.setName("firstname lastname");
+        user.setReference(UUID.randomUUID().toString());
+        user.setUsername(UUID.randomUUID().toString());
+        user.generateKeys();
+        expectOK(() -> userService.add(user.toJsonObject(urlApi).withChange("password", UUID.randomUUID().toString())));
+    }
+
+    @Test
+    @WithMockUser(username = USER_NO_ACL)
+    public void userCanModifyHimself() {
+        User user = userRepository.findByUsernameLikeIgnoreCase(USER_NO_ACL).get();
+        JsonObject userJson = user.toJsonObject(urlApi)
+            .withChange("name", "user_can_modify_himself")
+            .withChange("firstname", "John")
+            .withChange("lastname", "Doe")
+            .withChange("email", "j@d.com")
+            .withChange("language", "en")
+            .withChange("role", "ROLE_USER")
+            .withChange("password", "secret")
+            .withChange("reference", UUID.randomUUID().toString());
+        expectOK(() -> userService.update(user, userJson));
+        assertThat(user.getName()).isEqualTo("user_can_modify_himself");
+    }
+
+    @Test
+    @WithMockUser(username = SUPERADMIN)
+    public void shouldUpdateUserNameWhenAdminModifiesUser() {
+        User user = userRepository.findByUsernameLikeIgnoreCase(USER_NO_ACL).get();
+        JsonObject userJson = user.toJsonObject(urlApi)
+            .withChange("name", "admin_can_modify_a_user")
+            .withChange("firstname", "John")
+            .withChange("lastname", "Doe")
+            .withChange("email", "j@d.com")
+            .withChange("language", "en")
+            .withChange("role", "ROLE_USER")
+            .withChange("password", "secret")
+            .withChange("reference", UUID.randomUUID().toString());
+        expectOK(() -> userService.update(user, userJson));
+        assertThat(user.getName()).isEqualTo("admin_can_modify_a_user");
+    }
+
+    @Test
+    @WithMockUser(username = USER_NO_ACL)
+    public void userCannotModifyAnotherUser() {
+        User user = userRepository.findByUsernameLikeIgnoreCase(GUEST).get();
+        expectForbidden(() -> userService.update(
+            user,
+            user.toJsonObject(urlApi).withChange("name", "user_can_modify_himself")
+        ));
+    }
+
+    @Test
+    @WithMockUser(username = USER_NO_ACL)
+    public void userCannotDeleteHimself() {
+        User user = userRepository.findByUsernameLikeIgnoreCase(USER_NO_ACL).get();
+        expectForbidden(() -> userService.delete(user, null, null, false));
+    }
+
+    @Test
+    @WithMockUser(username = SUPERADMIN)
+    public void shouldAddAndRemoveUserFromProjectWhenAdmin() {
+        UserResponse user = builder.givenCreator();
+        Project project = builder.givenAProject();
+        expectOK(() -> projectMemberService.addUserToProject(user.username(), project, false));
+        expectOK(() -> projectMemberService.deleteUserFromProject(user.username(), user.id(), project, false));
+    }
+
+    @Test
+    @WithMockUser(username = USER_ACL_ADMIN)
+    public void shouldAddAndRemoveUserFromProjectWhenUserHasAdminRight() {
+        UserResponse user = builder.givenCreator();
+        Project project = builder.givenAProject();
+        builder.addUserToProject(project, USER_ACL_ADMIN, ADMINISTRATION);
+        expectOK(() -> projectMemberService.addUserToProject(user.username(), project, false));
+        expectOK(() -> projectMemberService.deleteUserFromProject(user.username(), user.id(), project, false));
+    }
+
+    @Test
+    @WithMockUser(username = USER_ACL_READ)
+    public void shouldDenyAddAndRemoveUserFromProjectWhenUserHasReadRight() {
+        UserResponse user = builder.givenCreator();
+        Project project = builder.givenAProject();
+        builder.addUserToProject(project, USER_ACL_READ, READ);
+        expectForbidden(() -> projectMemberService.addUserToProject(user.username(), project, false));
+        expectForbidden(() -> projectMemberService.deleteUserFromProject(user.username(), user.id(), project, false));
+    }
+
+}
